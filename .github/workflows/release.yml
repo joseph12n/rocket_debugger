@@ -25,9 +25,18 @@ jobs:
           node-version: '22'
 
       - run: cargo test --all
-      - run: cargo build --release --all
 
-      - name: compilar desktop
+      - name: sincronizar version del tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ver = $env:TAG.TrimStart('v')
+          $confPath = 'desktop\src-tauri\tauri.conf.json'
+          $json = Get-Content $confPath -Raw | ConvertFrom-Json
+          $json.version = $ver
+          $json | ConvertTo-Json -Depth 12 | Set-Content -Path $confPath -Encoding utf8NoBOM
+
+      - name: compilar paquete unificado
         working-directory: desktop
         run: |
           npm ci --ignore-scripts
@@ -36,14 +45,12 @@ jobs:
       - name: empaquetar
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target\release\rocketdebug.exe dist\
-          Copy-Item target\release\rocketdebug-mcp.exe dist\
           Copy-Item desktop\src-tauri\target\release\rocket_debugger.exe dist\rocket_debugger-portable.exe
           Copy-Item desktop\src-tauri\target\release\bundle\nsis\*.exe dist\
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rocketdebug-windows
+          name: rocket-debugger-windows
           path: dist
           if-no-files-found: error
 

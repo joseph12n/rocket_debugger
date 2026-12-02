@@ -4,15 +4,37 @@ Suite open-source para depurar, inspeccionar y editar flujos de **Rocketbot RPA*
 
 Combina tres capas complementarias en un solo repositorio:
 
-1. **App de escritorio nativa en Rust (`desktop/`, Tauri v2 + React + TypeScript + Tailwind v4)**: doble clic en Windows (`.exe` portable o instalador NSIS) sin instalar Node ni consola. Enlaza directamente con `rocketdebug-core` en memoria en modo estrictamente solo-lectura sobre `robot.db`: selector nativo de archivo `.db` (sin ambigüedad si hay varios `.db` en la carpeta), subrobots desplegables inline sin perder contexto, errores vivos atribuidos por snapshot, 18 reglas de lint agrupadas con guía de diagnóstico, diff entre versiones, paleta `Ctrl+K`, recarga automática (`notify`), tema claro/oscuro, servidor MCP embebido opcional y exportación directa de prompts `.md` editables y redactados automáticamente.
+1. **Paquete único nativo en Rust (`desktop/`, Tauri v2 + React + TypeScript + Tailwind v4)**: **un solo ejecutable** (`rocket_debugger.exe` — instalador NSIS o portable, sin Node ni binarios separados) que incluye **App Desktop + Servidor MCP + CLI**:
+   - **Doble clic** o `rocket_debugger.exe <archivo.db>` → abre la interfaz gráfica de 3 zonas (selector nativo de `.db`, subrobots inline, errores vivos por snapshot, 18 reglas de lint agrupadas, diff entre versiones, paleta `Ctrl+K`, recarga automática, tema carbón oscuro / papel claro y prompts `.md` redactados).
+   - **`rocket_debugger.exe mcp [--http 8765]`** → inicia el servidor MCP por `stdio` (para Antigravity, Claude Desktop, Cursor) o HTTP loopback.
+   - **`rocket_debugger.exe list | pack | review | watch | dbs ...`** → ejecuta todo el CLI de análisis y context packs (~2k tokens).
 2. **Motor de depuración en Rust (`crates/`)**: lee `robot.db` en solo-lectura, atribuye errores de logs al snapshot que estaba vivo cuando ocurrieron, redacta credenciales/rutas/correos, expone la API JSON `/api/desktop/*` y emite **context packs** de ~2k tokens (~6-10x menos contexto que el JSON crudo).
 3. **Rocketbot Studio MCP + Visualizador interactivo (`studio/`)**: servidor MCP completo en Node.js (33 herramientas de agente + 6 herramientas de UI + MCP App `ui://rocketbot/app.html`) con parcheo seguro (`rb_plan_patch` / `rb_apply_patch` con backup automático y `confirm=true`), CRUD de robots/duplicados, diff campo a campo, inspección de módulos, catálogo de comandos, documentación offline y un **visualizador interactivo dual** (funciona como **MCP App** embebida y como **aplicación web local** en el navegador).
 
 ## App de escritorio nativa (`desktop/`)
 
-### Descarga directa (Windows)
+### Descarga directa (Windows — paquete único)
 
-Cada build de `main` publica el artifact `rocket-debugger-desktop-windows` en la pestaña **Actions**, y cada tag `v*` adjunta en **GitHub Releases** el ejecutable portable `rocket_debugger-portable.exe` y el instalador NSIS (`*-setup.exe`), junto a `rocketdebug.exe` y `rocketdebug-mcp.exe`.
+Cada build de `main` publica el artifact `rocket-debugger-desktop-windows` en la pestaña **Actions**, y cada tag `v*` publica en **GitHub Releases** un único paquete todo-en-uno (App Desktop + MCP + CLI):
+
+- **`rocket_debugger_<version>_x64-setup.exe`** — instalador NSIS de 1 clic para Windows x64.
+- **`rocket_debugger-portable.exe`** — ejecutable único portable (doble clic para GUI, `mcp` para agentes IA, `pack`/`review`/`list` para CLI).
+
+Ejemplo para conectar el binario único como servidor MCP (`stdio`):
+
+```json
+{
+  "mcpServers": {
+    "rocket-debugger": {
+      "command": "C:/ruta/a/rocket_debugger.exe",
+      "args": ["mcp"],
+      "env": {
+        "ROCKETBOT_DB": "C:/ruta/a/tu/robot.db"
+      }
+    }
+  }
+}
+```
 
 ### Desarrollo local (modo navegador + backend Rust o ventana Tauri)
 
@@ -129,6 +151,7 @@ módulos / catálogo ┘                              ├──▶ servidor web 
 ```
 
 - Arquitectura detallada: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Sistema de diseño desktop: [`docs/DESIGN.md`](docs/DESIGN.md)
 - Esquema del context pack: [`docs/CONTEXT_PACK.md`](docs/CONTEXT_PACK.md)
 - Hallazgos fase 0: [`docs/FINDINGS.md`](docs/FINDINGS.md)
 - Auditoría: [`docs/AUDIT.md`](docs/AUDIT.md)
