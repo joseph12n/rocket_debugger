@@ -8,3 +8,10 @@ __pycache__/
 .env
 /logs/
 /logo_notify.ico
+studio/node_modules/
+studio/app/dist/
+studio/backups/
+studio/data/
+studio/demo/
+studio/config.json
+studio/artifacts/

@@ -1,0 +1,16 @@
+{
+  "installDir": null,
+  "rocketbotExe": null,
+  "defaultProject": null,
+  "projects": [
+    {
+      "name": "demo",
+      "path": "./demo"
+    }
+  ],
+  "projectRoots": [],
+  "catalogPath": null,
+  "docsIndex": null,
+  "backupsDir": null,
+  "maxMapCommands": 400
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@rocket-debugger/studio",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor MCP, CLI y visualizador interactivo (MCP App + Web) para proyectos de Rocketbot Studio",
+  "bin": {
+    "rb": "./bin/rb.js"
+  },
+  "scripts": {
+    "postinstall": "node app/build.mjs",
+    "build:app": "node app/build.mjs",
+    "demo": "node tools/make-demo.js",
+    "docs:crawl": "node tools/docs-crawl.js",
+    "mcp": "node mcp/server.js",
+    "web": "node mcp/web.js",
+    "test": "node tools/make-demo.js && node app/build.mjs && node tools/selftest.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
