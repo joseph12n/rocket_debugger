@@ -1,10 +1,12 @@
 pub mod analysis;
 pub mod attribution;
 pub mod db;
+pub mod desktop;
 pub mod diff;
 pub mod error;
 pub mod exec;
 pub mod graph;
+pub mod guides;
 pub mod logs;
 pub mod pack;
 pub mod paths;
