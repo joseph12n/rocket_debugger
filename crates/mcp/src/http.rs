@@ -1,10 +1,12 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::json;
 
 use rocketdebug_core::db;
+use rocketdebug_core::desktop;
 
 use crate::Settings;
 
@@ -433,6 +435,98 @@ fn respond(request: &Request, settings: &Settings) -> Response {
                 Err(texto) => Response::error(404, &texto),
             }
         }
+        "/api/desktop/discover" => {
+            if request.method == "OPTIONS" {
+                return Response::empty(204);
+            }
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            Response::json(200, desktop_discover_json(settings))
+        }
+        "/api/desktop/project" => {
+            if request.method == "OPTIONS" {
+                return Response::empty(204);
+            }
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            let params = parse_query(&request.query);
+            let db_path = resolve_desktop_db(params.get("db").map(String::as_str), settings);
+            let logs = params
+                .get("logs")
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(Path::new);
+            match desktop::load_project(&db_path, logs) {
+                Ok(project) => json_result(serde_json::to_string(&project)),
+                Err(err) => Response::error(400, &err.to_string()),
+            }
+        }
+        "/api/desktop/robot" => {
+            if request.method == "OPTIONS" {
+                return Response::empty(204);
+            }
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            let params = parse_query(&request.query);
+            let Some(robot) = params.get("robot") else {
+                return Response::error(400, "falta `robot` en la query");
+            };
+            let db_path = resolve_desktop_db(params.get("db").map(String::as_str), settings);
+            let snapshot = params.get("snapshot").and_then(|s| s.parse::<i64>().ok());
+            let logs = params
+                .get("logs")
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(Path::new);
+            match desktop::load_robot(&db_path, robot, snapshot, logs) {
+                Ok(data) => json_result(serde_json::to_string(&data)),
+                Err(err) => Response::error(404, &err.to_string()),
+            }
+        }
+        "/api/desktop/diff" => {
+            if request.method == "OPTIONS" {
+                return Response::empty(204);
+            }
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            let params = parse_query(&request.query);
+            let Some(robot) = params.get("robot") else {
+                return Response::error(400, "falta `robot` en la query");
+            };
+            let Some(from_id) = params.get("from").and_then(|s| s.parse::<i64>().ok()) else {
+                return Response::error(400, "falta `from` entero en la query");
+            };
+            let Some(to_id) = params.get("to").and_then(|s| s.parse::<i64>().ok()) else {
+                return Response::error(400, "falta `to` entero en la query");
+            };
+            let db_path = resolve_desktop_db(params.get("db").map(String::as_str), settings);
+            match desktop::diff_snapshots(&db_path, robot, from_id, to_id) {
+                Ok(diff) => json_result(serde_json::to_string(&diff)),
+                Err(err) => Response::error(400, &err.to_string()),
+            }
+        }
+        "/api/desktop/prompt" => {
+            if request.method == "OPTIONS" {
+                return Response::empty(204);
+            }
+            if request.method != "POST" {
+                return Response::method_not_allowed("POST");
+            }
+            let params = parse_query(&request.query);
+            let db_path = resolve_desktop_db(params.get("db").map(String::as_str), settings);
+            let Ok(payload) = serde_json::from_slice::<desktop::PromptRequest>(&request.body)
+            else {
+                return Response::error(400, "el cuerpo no es un PromptRequest JSON valido");
+            };
+            match desktop::build_prompt(&db_path, &payload) {
+                Ok(markdown) => Response::json(200, json!({ "markdown": markdown }).to_string()),
+                Err(err) => Response::error(400, &err.to_string()),
+            }
+        }
         unknown => Response::error(404, &format!("ruta desconocida: {unknown}")),
     }
 }
@@ -565,6 +659,52 @@ fn pack_for(settings: &Settings, robot: &str, label: Option<&str>) -> Result<Str
         .map_err(|e| crate::tools::describe_failure(&e, &path))
 }
 
+fn json_result(serialized: Result<String, serde_json::Error>) -> Response {
+    match serialized {
+        Ok(body) => Response::json(200, body),
+        Err(err) => Response::error(500, &err.to_string()),
+    }
+}
+
+fn resolve_desktop_db(explicit: Option<&str>, settings: &Settings) -> PathBuf {
+    explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| settings.default_db())
+}
+
+fn desktop_discover_json(settings: &Settings) -> String {
+    let mut items: Vec<serde_json::Value> = Vec::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut push_db = |path: PathBuf| {
+        if !path.is_file() {
+            return;
+        }
+        let abs = std::fs::canonicalize(&path).unwrap_or(path);
+        let key = abs.display().to_string();
+        if seen.insert(key.clone()) {
+            items.push(json!({
+                "path": key,
+                "label": db::label(&abs),
+            }));
+        }
+    };
+    if let Some(env_db) = &settings.env_db {
+        push_db(env_db.clone());
+    }
+    if let Some(ws) = &settings.workspace {
+        if let Ok(found) = db::discover_databases(ws) {
+            for p in found {
+                push_db(p);
+            }
+        }
+    }
+    push_db(PathBuf::from("studio/demo/robot.db"));
+    push_db(PathBuf::from("studio/fixtures/marketbot/robot.db"));
+    json!({ "databases": items }).to_string()
+}
+
 fn health_body(settings: &Settings) -> String {
     let mut payload = json!({
         "ok": true,
@@ -592,6 +732,9 @@ fn write_response(stream: &mut TcpStream, response: &Response) -> io::Result<()>
     if let Some(content_type) = response.content_type {
         head.push_str(&format!("Content-Type: {content_type}\r\n"));
     }
+    head.push_str("Access-Control-Allow-Origin: *\r\n");
+    head.push_str("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+    head.push_str("Access-Control-Allow-Headers: Content-Type\r\n");
     head.push_str(&format!("Content-Length: {}\r\n", response.body.len()));
     head.push_str("Connection: close\r\n\r\n");
 
@@ -606,6 +749,7 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        204 => "No Content",
         302 => "Found",
         400 => "Bad Request",
         404 => "Not Found",

@@ -399,3 +399,38 @@ fn ruta_studio_sin_configurar_devuelve_503() {
     let response = exchange(port, &[b"GET /studio HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"]);
     assert_eq!(response.status, 503);
 }
+
+#[test]
+fn api_desktop_sirve_proyecto_robot_y_prompt() {
+    let (_tmp, port) = start_ui("uidesktop");
+    let proj = exchange(
+        port,
+        &[b"GET /api/desktop/project HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"],
+    );
+    assert_eq!(proj.status, 200, "{}", proj.body);
+    let proj_json = proj.json();
+    assert_eq!(proj_json["totals"]["robots"], 1);
+    assert!(proj_json["guides"]["LINEA_COLISION"].is_object());
+
+    let robot = exchange(
+        port,
+        &[b"GET /api/desktop/robot?robot=demo HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"],
+    );
+    assert_eq!(robot.status, 200, "{}", robot.body);
+    let robot_json = robot.json();
+    assert_eq!(robot_json["name"], "demo");
+    assert!(robot_json["tree"].is_array());
+
+    let body = json!({
+        "scope": "robot",
+        "robot": "demo",
+        "include_context_pack": true,
+    })
+    .to_string();
+    let req = request("POST", "/api/desktop/prompt", &body);
+    let prompt = exchange(port, &[&req]);
+    assert_eq!(prompt.status, 200, "{}", prompt.body);
+    let md = prompt.json()["markdown"].as_str().unwrap_or("").to_string();
+    assert!(md.contains("# Diagnostico Rocketbot"));
+    assert!(md.contains("## Context Pack"));
+}
