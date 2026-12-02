@@ -20,12 +20,14 @@ npm run web
 
 Abre `http://127.0.0.1:8766/` en tu navegador para ver **Rocketbot Studio Inspector**:
 
-- **Flujo**: árbol jerárquico interactivo de comandos con filtro e inspector JSON por nodo.
+- **Flujo**: árbol jerárquico interactivo de comandos con filtro, **subrobots desplegables inline** sin perder el contexto del padre, inspector JSON por nodo y exportación directa de prompt `.md`.
 - **Variables**: estado (`usada` / `sin usar`), `data`, `defaultValue` y flags (`CONST`, `DISABLED`).
-- **Lint**: puntuación de salud (0-100), hallazgos priorizados y sugerencias de corrección.
+- **Lint**: puntuación de salud (0-100), **hallazgos agrupados por regla** (filtro por proyecto o robot actual), diagnóstico modular (por qué puede fallar + estructura recomendada), salto directo a cada línea y **prompt editable/descargable en `.md`** listo para delegar a un agente.
 - **Módulos y Catálogo**: buscador unificado sobre comandos nativos y módulos externos instalados en Studio.
 - **Docs Rocketbot**: búsqueda local sobre `docs.rocketbot.com` (poblar con `npm run docs:crawl`).
 - **Logs y Backups**: archivos recientes, líneas de error y backups automáticos de `.db`.
+
+> **Dirección de producto (Desktop en Rust):** el visualizador web/MCP sirve como base iterativa de depuración; el objetivo siguiente es empaquetar esta experiencia de depuración como app de escritorio nativa sobre `rocketdebug-core` (doble clic, selector de `.db` sin consola ni Node).
 
 ### Conectar el MCP en cualquier cliente (Antigravity, Claude Desktop, Cursor, etc.)
 
