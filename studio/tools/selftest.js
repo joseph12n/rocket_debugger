@@ -233,11 +233,14 @@ ok('MCP rb_inspect_command lee JSON exacto por linea', () => {
   assert.equal(parsed.robot, 'main');
   assert.ok(parsed.node.id);
 });
-ok('MCP rb_app_project devuelve robots, lint y logs estructurados', () => {
+ok('MCP rb_app_project devuelve robots con conteo, lint, guias y logs estructurados', () => {
   const res = byId.get(9).result;
   assert.ok(!res.isError);
   assert.equal(res.structuredContent.robots.length, 4);
+  assert.ok(res.structuredContent.robots.some((r) => r.name === 'main' && r.commandCount > 0 && r.subRobots.includes('leer_datos')));
   assert.ok(res.structuredContent.lint.findings.length > 0);
+  assert.ok(res.structuredContent.lint.guides['missing-subrobot']?.why);
+  assert.ok(res.structuredContent.lint.guides['unprotected-risky-command']?.pattern);
 });
 ok('MCP rb_doctor funciona sin exigir Rocketbot instalado', () => {
   const res = byId.get(10).result;

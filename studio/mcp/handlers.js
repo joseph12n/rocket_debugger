@@ -19,6 +19,7 @@ import {
 } from '../lib/db.js';
 import { buildRobotModel, renderRobot, linearize } from '../lib/map.js';
 import { lintRobots, summarizeFindings } from '../lib/lint.js';
+import { LINT_GUIDES } from '../lib/lint-guide.js';
 import { readLogs, renderLogs } from '../lib/logs.js';
 import { runRobot, stopRobot, isRunning, runDoctor } from '../lib/run.js';
 import { planPatch, applyPatch, restoreBackup, locateCommand } from '../lib/patch.js';
@@ -735,6 +736,7 @@ function compactTree(nodes, depth = 0, maxDepth = 10) {
       group: n.group || '',
       module: n.module || parsedCmd?.module || '',
       moduleName: parsedCmd?.module_name || '',
+      subRobot: n.father === 'execRocketBotDB' && typeof n.command === 'string' ? n.command.trim() : '',
       description: n.description || '',
       commandPreview: typeof n.command === 'string' ? n.command.slice(0, 180) : '',
       stop_onerror: Boolean(n.stop_onerror),
@@ -825,8 +827,17 @@ function toolAppBootstrap() {
 
 function toolAppProject(args) {
   const dbPath = projectArg(args);
-  const robots = listRobots(dbPath);
-  const models = loadModels(dbPath).filter((m) => m.model).map((m) => m.model);
+  const loaded = loadModels(dbPath);
+  const models = loaded.filter((m) => m.model).map((m) => m.model);
+  const byRowId = new Map(loaded.map((m) => [m.row.id, m.model]));
+  const robots = listRobots(dbPath).map((r) => {
+    const model = byRowId.get(r.id);
+    return {
+      ...r,
+      commandCount: model?.stats?.commands ?? 0,
+      subRobots: model?.subRobots ?? []
+    };
+  });
   const lint = lintRobots(models);
   const logs = readLogs(dbPath, { tail: 80, includeStudioLogs: true });
   const stats = dbStats(dbPath);
@@ -852,7 +863,8 @@ function toolAppProject(args) {
       lint: {
         score: lint.score,
         counts: lint.counts,
-        findings: lint.findings.slice(0, 200)
+        findings: lint.findings.slice(0, 400),
+        guides: LINT_GUIDES
       },
       logs: {
         files: logs.files.slice(0, 12),

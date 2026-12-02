@@ -6,6 +6,7 @@ import {
 
 const app = new App({ name: 'Rocketbot Studio Inspector', version: '0.2.0' }, {});
 const VALID_TABS = new Set(['flow', 'vars', 'lint', 'modules', 'docs', 'logs']);
+const SEVERITY_RANK = { error: 0, warn: 1, info: 2 };
 
 const state = {
   mode: 'web',
@@ -22,12 +23,21 @@ const state = {
   selectedRowId: null,
   robotData: null,
   selectedCommand: null,
+  selectedCommandRobot: null,
   commandDetail: null,
   pendingLine: null,
   inboxUrl: null,
   flowFilter: '',
   varFilter: '',
   lintSeverity: 'all',
+  lintScope: 'all',
+  selectedLintRule: null,
+  lintPromptKey: null,
+  lintPromptText: '',
+  promptDrawer: null,
+  subrobotCache: {},
+  expandedSubrobots: {},
+  navHistory: [],
   modules: [],
   catalog: null,
   searchQuery: '',
@@ -57,6 +67,23 @@ function esc(str) {
 
 function normSlash(value) {
   return String(value || '').replace(/\\/g, '/').toLowerCase();
+}
+
+function findRobotMeta(name) {
+  const needle = String(name || '').toLowerCase();
+  return (state.projectData?.robots || []).find((r) => String(r.name || '').toLowerCase() === needle) || null;
+}
+
+function guideFor(rule) {
+  const guides = state.projectData?.lint?.guides || {};
+  return (
+    guides[rule] || {
+      title: rule,
+      why: 'Hallazgo detectado por el analisis estatico del flujo.',
+      pattern: 'Revisar el comando o bloque afectado y validar manejo de errores.',
+      solution: 'Inspecciona el nodo afectado y aplica el ajuste minimo con rb_plan_patch.'
+    }
+  );
 }
 
 function readUrlParams() {
@@ -140,6 +167,308 @@ function findCommandInTree(arr, predicate) {
   return null;
 }
 
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      showToast('Prompt copiado al portapapeles');
+      return;
+    }
+  } catch {
+    void 0;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  showToast('Prompt copiado al portapapeles');
+}
+
+function downloadMarkdown(filename, text) {
+  const safeName = String(filename || 'rocketbot-debug.md').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName.endsWith('.md') ? safeName : `${safeName}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Descargado ${a.download}`);
+}
+
+function buildRulePrompt(group) {
+  const guide = guideFor(group.rule);
+  const lines = [
+    `# Correccion de hallazgo [${group.rule}]`,
+    '',
+    `- Proyecto: \`${state.selectedProject || ''}\``,
+    `- Regla: \`${group.rule}\` (${group.severity.toUpperCase()}, ${group.items.length} ocurrencia/s)`,
+    `- Robots afectados: ${group.robots.join(', ')}`,
+    '',
+    '## Evidencia detectada'
+  ];
+  for (const item of group.items.slice(0, 25)) {
+    const loc = item.line ? ` linea ${item.line}` : '';
+    const cid = item.commandId ? ` (id=${item.commandId})` : '';
+    lines.push(`- \`${item.robot}\`${loc}${cid}: ${item.message}`);
+  }
+  if (group.items.length > 25) {
+    lines.push(`- ... y ${group.items.length - 25} ocurrencias adicionales.`);
+  }
+  lines.push(
+    '',
+    '## Por que puede fallar',
+    guide.why,
+    '',
+    '## Posible solucion',
+    guide.solution,
+    '',
+    '### Estructura esperada',
+    '```text',
+    guide.pattern,
+    '```',
+    '',
+    '## Pasos para resolver',
+    '1. Inspecciona los comandos afectados con `rb_inspect_command` o `rb_read_robot`.',
+    '2. Genera el parche minimo con `rb_plan_patch` y muestra el diff exacto.',
+    '3. Espera confirmacion antes de escribir con `rb_apply_patch(confirm=true)`.',
+    '4. Valida con `rb_lint` que el hallazgo desaparezca sin introducir nuevos errores.'
+  );
+  return lines.join('\n');
+}
+
+function buildSingleFindingPrompt(f) {
+  const guide = guideFor(f.rule);
+  const loc = f.line ? `linea ${f.line}` : 'nivel robot';
+  return [
+    `# Correccion puntual: ${f.robot} (${loc})`,
+    '',
+    `- Proyecto: \`${state.selectedProject || ''}\``,
+    `- Robot: \`${f.robot}\``,
+    `- Ubicacion: ${loc}${f.commandId ? ` · id=\`${f.commandId}\`` : ''}`,
+    `- Regla: \`${f.rule}\` (${f.severity.toUpperCase()})`,
+    `- Detalle: ${f.message}`,
+    '',
+    '## Causa probable',
+    guide.why,
+    '',
+    '## Posible solucion',
+    f.fix || guide.solution,
+    '',
+    '### Estructura esperada',
+    '```text',
+    guide.pattern,
+    '```',
+    '',
+    '## Pasos para resolver',
+    '1. Inspecciona el nodo exacto con `rb_inspect_command`.',
+    '2. Propone el parche minimo con `rb_plan_patch` (dry-run).',
+    '3. Aplica solo tras confirmacion con `rb_apply_patch(confirm=true)` y valida con `rb_lint`.'
+  ].join('\n');
+}
+
+function buildRobotLintPrompt(robotName, findings) {
+  const groups = groupFindings(findings);
+  const subrobots = state.robotData?.subRobots || [];
+  const lines = [
+    `# Diagnostico y correccion de lint — ${robotName}`,
+    '',
+    `- Proyecto: \`${state.selectedProject || ''}\``,
+    `- Robot: \`${robotName}\`${state.selectedRowId !== null ? ` (#${state.selectedRowId})` : ''}`,
+    `- Hallazgos en alcance: ${findings.length} (${groups.length} reglas distintas)`
+  ];
+  if (subrobots.length) lines.push(`- Subrobots invocados: ${subrobots.join(', ')}`);
+  lines.push('');
+
+  if (!groups.length) {
+    lines.push('Sin hallazgos de lint en este alcance.');
+  } else {
+    lines.push('## Hallazgos agrupados por prioridad');
+    for (const g of groups) {
+      const guide = guideFor(g.rule);
+      lines.push('', `### [${g.severity.toUpperCase()}] ${guide.title} (\`${g.rule}\` · x${g.items.length})`);
+      lines.push(`- Causa: ${guide.why}`);
+      lines.push(`- Posible solucion: ${guide.solution}`);
+      lines.push('- Ubicaciones:');
+      for (const item of g.items.slice(0, 12)) {
+        const loc = item.line ? `L${item.line}` : 'robot';
+        const cid = item.commandId ? ` (${item.commandId.slice(0, 8)})` : '';
+        lines.push(`  - ${item.robot} [${loc}]${cid}: ${item.message}`);
+      }
+      if (g.items.length > 12) lines.push(`  - ... y ${g.items.length - 12} mas`);
+    }
+  }
+
+  lines.push(
+    '',
+    '## Pasos para resolver',
+    '1. Prioriza errores bloqueantes antes que avisos o mejoras de higiene.',
+    '2. Lee el contexto necesario con `rb_read_robot` y `rb_inspect_command`.',
+    '3. Planifica los cambios minimos por bloques con `rb_plan_patch` y muestra el diff.',
+    '4. Aplica unicamente con `rb_apply_patch(confirm=true)` y verifica con `rb_lint`.'
+  );
+  return lines.join('\n');
+}
+
+function buildCommandPrompt(robotName, cmd, detail) {
+  const node = detail?.node || cmd;
+  return [
+    `# Revision de comando [${cmd.line}] en ${robotName}`,
+    '',
+    `- Proyecto: \`${state.selectedProject || ''}\``,
+    `- Robot: \`${robotName}\``,
+    `- Comando: \`${cmd.father}\` · linea \`${cmd.line}\` · id=\`${cmd.id}\``,
+    `- Grupo: ${cmd.group || 'n/a'} · run_when: ${cmd.run_when ?? 'True'}`,
+    '',
+    '## Nodo actual',
+    '```json',
+    JSON.stringify(detail?.parsedCommand ? { node, parsedCommand: detail.parsedCommand } : node, null, 2),
+    '```',
+    '',
+    '## Objetivo',
+    '1. Identifica riesgos de fallo, parametros faltantes o manejo de error ausente en este comando.',
+    '2. Si requiere ajuste, propone el cambio exacto con `rb_plan_patch` (sin escribir sin confirmacion).'
+  ].join('\n');
+}
+
+function groupFindings(findings) {
+  const byRule = new Map();
+  for (const f of findings || []) {
+    let entry = byRule.get(f.rule);
+    if (!entry) {
+      entry = { rule: f.rule, severity: f.severity, items: [], robots: new Set() };
+      byRule.set(f.rule, entry);
+    }
+    if ((SEVERITY_RANK[f.severity] ?? 9) < (SEVERITY_RANK[entry.severity] ?? 9)) {
+      entry.severity = f.severity;
+    }
+    entry.items.push(f);
+    entry.robots.add(f.robot);
+  }
+  return [...byRule.values()]
+    .map((g) => ({ ...g, robots: [...g.robots] }))
+    .sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || b.items.length - a.items.length);
+}
+
+function visibleLintFindings() {
+  const all = state.projectData?.lint?.findings || [];
+  return all.filter((f) => {
+    if (state.lintScope === 'robot' && state.selectedRobot) {
+      if (String(f.robot || '').toLowerCase() !== String(state.selectedRobot).toLowerCase()) return false;
+    }
+    if (state.lintSeverity !== 'all' && f.severity !== state.lintSeverity) return false;
+    return true;
+  });
+}
+
+async function ensureSubrobotLoaded(subName) {
+  const key = String(subName || '').toLowerCase();
+  const existing = state.subrobotCache[key];
+  if (existing && (existing.loading || existing.data)) return;
+  const meta = findRobotMeta(subName);
+  if (!meta) {
+    state.subrobotCache[key] = { loading: false, error: `El subrobot "${subName}" no existe en este .db.`, data: null };
+    render();
+    return;
+  }
+  state.subrobotCache[key] = { loading: true, error: null, data: null };
+  render();
+  try {
+    const data = await callTool('rb_app_robot', {
+      project: state.selectedProject,
+      robot: meta.name,
+      rowId: meta.id
+    });
+    state.subrobotCache[key] = { loading: false, error: null, data };
+  } catch (err) {
+    state.subrobotCache[key] = { loading: false, error: err.message, data: null };
+  }
+  render();
+}
+
+async function toggleSubrobotInline(expandKey, subName) {
+  if (state.expandedSubrobots[expandKey]) {
+    delete state.expandedSubrobots[expandKey];
+    render();
+    return;
+  }
+  state.expandedSubrobots[expandKey] = true;
+  render();
+  await ensureSubrobotLoaded(subName);
+}
+
+async function expandAllSubrobots() {
+  const r = state.robotData;
+  if (!r) return;
+  const toLoad = [];
+  const walk = (nodes, owner) => {
+    for (const n of nodes || []) {
+      if (n.subRobot && findRobotMeta(n.subRobot)) {
+        const key = `${owner}:${n.id}`;
+        state.expandedSubrobots[key] = true;
+        toLoad.push(n.subRobot);
+      }
+      walk(n.children, owner);
+      walk(n.elseBranch, owner);
+    }
+  };
+  walk(r.tree || [], r.name);
+  render();
+  for (const name of new Set(toLoad)) {
+    await ensureSubrobotLoaded(name);
+  }
+}
+
+function collapseAllSubrobots() {
+  state.expandedSubrobots = {};
+  render();
+}
+
+async function openSubrobotView(subName) {
+  const meta = findRobotMeta(subName);
+  if (!meta) {
+    showToast(`Subrobot "${subName}" no existe en este .db`);
+    return;
+  }
+  if (state.selectedRobot && state.selectedRobot.toLowerCase() !== meta.name.toLowerCase()) {
+    state.navHistory = [...state.navHistory.slice(-10), { robot: state.selectedRobot, rowId: state.selectedRowId }];
+  }
+  state.tab = 'flow';
+  await loadRobot(state.selectedProject, meta.name, meta.id);
+}
+
+async function jumpToFinding(robotName, line) {
+  const meta = findRobotMeta(robotName);
+  state.tab = 'flow';
+  state.pendingLine = line || null;
+  if (meta && (state.selectedRobot?.toLowerCase() !== meta.name.toLowerCase() || state.selectedRowId !== meta.id)) {
+    if (state.selectedRobot) {
+      state.navHistory = [...state.navHistory.slice(-10), { robot: state.selectedRobot, rowId: state.selectedRowId }];
+    }
+    await loadRobot(state.selectedProject, meta.name, meta.id);
+    return;
+  }
+  if (line && state.robotData) {
+    state.pendingLine = null;
+    const cmd = findCommandInTree(state.robotData.tree || [], (n) => String(n.line) === String(line));
+    if (cmd) {
+      await inspectCmd(cmd, state.robotData.name, state.robotData.rowId);
+      return;
+    }
+  }
+  syncUrl();
+  render();
+}
+
+function openPromptDrawer(title, filename, text) {
+  state.promptDrawer = { title, filename, text, defaultText: text };
+  render();
+}
+
 async function loadBootstrap() {
   const data = await callTool('rb_app_bootstrap', {});
   if (data) {
@@ -162,7 +491,14 @@ async function loadProject(dbPath, preferredRobot = null) {
   state.error = null;
   state.selectedProject = matchProjectOption(dbPath);
   state.selectedCommand = null;
+  state.selectedCommandRobot = null;
   state.commandDetail = null;
+  state.subrobotCache = {};
+  state.expandedSubrobots = {};
+  state.navHistory = [];
+  state.selectedLintRule = null;
+  state.lintPromptKey = null;
+  state.promptDrawer = null;
   render();
   try {
     const data = await callTool('rb_app_project', { project: state.selectedProject });
@@ -197,7 +533,9 @@ async function loadRobot(dbPath, robotName, rowId = null) {
   state.selectedRobot = robotName;
   state.selectedRowId = rowId;
   state.selectedCommand = null;
+  state.selectedCommandRobot = null;
   state.commandDetail = null;
+  state.expandedSubrobots = {};
   render();
   try {
     const args = { project: dbPath, robot: robotName };
@@ -208,7 +546,7 @@ async function loadRobot(dbPath, robotName, rowId = null) {
       const targetLine = state.pendingLine;
       state.pendingLine = null;
       const cmd = findCommandInTree(state.robotData?.tree || [], (n) => String(n.line) === String(targetLine));
-      if (cmd) await inspectCmd(cmd);
+      if (cmd) await inspectCmd(cmd, state.robotData.name, state.robotData.rowId);
     }
   } catch (err) {
     state.error = err.message;
@@ -216,19 +554,20 @@ async function loadRobot(dbPath, robotName, rowId = null) {
   render();
 }
 
-async function inspectCmd(cmd) {
+async function inspectCmd(cmd, ownerRobot = state.selectedRobot, ownerRowId = state.selectedRowId) {
   state.selectedCommand = cmd;
+  state.selectedCommandRobot = ownerRobot;
   state.commandDetail = null;
   syncUrl();
   render();
   try {
     const args = {
       project: state.selectedProject,
-      robot: state.selectedRobot,
+      robot: ownerRobot,
       commandId: cmd.id || undefined,
       line: cmd.line || undefined
     };
-    if (state.selectedRowId !== null) args.rowId = Number(state.selectedRowId);
+    if (ownerRowId !== null && ownerRowId !== undefined) args.rowId = Number(ownerRowId);
     state.commandDetail = await callTool('rb_app_command_detail', args);
   } catch (err) {
     showToast(`Error: ${err.message}`);
@@ -299,7 +638,7 @@ function filterTree(nodes, q) {
   for (const n of nodes || []) {
     const kids = filterTree(n.children || [], q);
     const elses = filterTree(n.elseBranch || [], q);
-    const hay = `${n.line} ${n.father} ${n.moduleName} ${n.module} ${n.description} ${n.commandPreview}`.toLowerCase();
+    const hay = `${n.line} ${n.father} ${n.moduleName} ${n.module} ${n.subRobot || ''} ${n.description} ${n.commandPreview}`.toLowerCase();
     if (hay.includes(needle) || kids.length || elses.length) {
       out.push({ ...n, children: kids, elseBranch: elses });
     }
@@ -307,27 +646,74 @@ function filterTree(nodes, q) {
   return out;
 }
 
-function renderTreeNodes(nodes, isRoot = false) {
+function renderSubrobotBlock(expandKey, subName, visited) {
+  const lower = String(subName || '').toLowerCase();
+  if (visited.has(lower)) {
+    return `<div class="subrobot-inline"><div class="muted">Llamada recursiva a ${esc(subName)} (omitida para evitar bucle).</div></div>`;
+  }
+  const entry = state.subrobotCache[lower];
+  if (!entry || entry.loading) {
+    return `<div class="subrobot-inline"><div class="muted">Cargando subrobot ${esc(subName)}...</div></div>`;
+  }
+  if (entry.error || !entry.data) {
+    return `<div class="subrobot-inline"><span class="badge error">${esc(entry.error || 'No se pudo cargar el subrobot')}</span></div>`;
+  }
+  const sub = entry.data;
+  const nextVisited = new Set(visited);
+  nextVisited.add(lower);
+  const subTree = filterTree(sub.tree || [], state.flowFilter);
+  return `
+    <div class="subrobot-inline">
+      <div class="subrobot-inline-header">
+        <span class="badge info">subrobot</span>
+        <strong>${esc(sub.name)}</strong>
+        <span class="muted">#${esc(sub.rowId)} · ${sub.stats?.commands ?? 0} comandos · ${sub.vars?.length ?? 0} vars</span>
+        <div class="spacer"></div>
+        <button class="small" data-open-sub="${esc(sub.name)}">Abrir solo</button>
+        <button class="small" data-toggle-sub="${esc(expandKey)}" data-sub-name="${esc(sub.name)}">Ocultar</button>
+      </div>
+      ${subTree.length ? renderTreeNodes(subTree, false, sub.name, nextVisited) : '<div class="muted">Sin comandos en este subrobot.</div>'}
+    </div>
+  `;
+}
+
+function renderTreeNodes(nodes, isRoot = false, ownerRobot = state.selectedRobot, visited = new Set([String(state.selectedRobot || '').toLowerCase()])) {
   if (!nodes || !nodes.length) return '';
   return `<div class="${isRoot ? 'tree-root' : 'tree-node'}">${nodes
     .map((n) => {
-      const sel = state.selectedCommand && state.selectedCommand.id === n.id ? 'selected' : '';
+      const sel = state.selectedCommand && state.selectedCommand.id === n.id && state.selectedCommandRobot === ownerRobot ? 'selected' : '';
       const label = n.father === 'module' && n.moduleName ? `${n.moduleName}.${n.module}` : n.father;
       const flags = [
         n.stop_onerror ? '<span class="badge error">stop</span>' : '',
         n.run_onerror ? '<span class="badge warn">onerr</span>' : ''
       ].join('');
+      const expandKey = `${ownerRobot}:${n.id}`;
+      const isExpanded = Boolean(state.expandedSubrobots[expandKey]);
+      let subControls = '';
+      if (n.subRobot) {
+        const meta = findRobotMeta(n.subRobot);
+        if (meta) {
+          subControls = `
+            <button class="small sub-btn" data-toggle-sub="${esc(expandKey)}" data-sub-name="${esc(meta.name)}">${isExpanded ? '▼ Ocultar' : `▶ Desplegar (${meta.commandCount ?? '?'})`}</button>
+            <button class="small sub-btn" data-open-sub="${esc(meta.name)}">Abrir</button>
+          `;
+        } else {
+          subControls = `<span class="badge error">subrobot inexistente: ${esc(n.subRobot)}</span>`;
+        }
+      }
       return `
-        <div class="cmd-row ${sel}" data-cmd-id="${esc(n.id)}" data-cmd-line="${esc(n.line)}">
+        <div class="cmd-row ${sel}" data-cmd-id="${esc(n.id)}" data-cmd-line="${esc(n.line)}" data-cmd-robot="${esc(ownerRobot)}">
           <span class="cmd-line">[${esc(n.line)}]</span>
           <span class="cmd-father">${esc(label)}</span>
           <span class="cmd-desc">${esc(n.description || n.commandPreview || '')}</span>
+          ${subControls}
           ${flags}
         </div>
-        ${n.children?.length ? renderTreeNodes(n.children, false) : ''}
+        ${n.subRobot && isExpanded ? renderSubrobotBlock(expandKey, n.subRobot, visited) : ''}
+        ${n.children?.length ? renderTreeNodes(n.children, false, ownerRobot, visited) : ''}
         ${
           n.elseBranch?.length
-            ? `<div class="else-label">ELSE [${esc(n.line)}]</div>${renderTreeNodes(n.elseBranch, false)}`
+            ? `<div class="else-label">ELSE [${esc(n.line)}]</div>${renderTreeNodes(n.elseBranch, false, ownerRobot, visited)}`
             : ''
         }
       `;
@@ -341,39 +727,63 @@ function renderFlowTab() {
   const filtered = filterTree(r.tree || [], state.flowFilter);
   const canMsg = Boolean(state.caps?.message);
   const canCtx = Boolean(state.caps?.updateModelContext);
+  const robotFindings = (state.projectData?.lint?.findings || []).filter(
+    (f) => String(f.robot || '').toLowerCase() === String(r.name || '').toLowerCase()
+  );
+  const hasExpanded = Object.keys(state.expandedSubrobots).length > 0;
+  const lastNav = state.navHistory[state.navHistory.length - 1] || null;
+  const ownerName = state.selectedCommandRobot || r.name;
 
   const detailHtml = state.selectedCommand
     ? `
       <div class="card">
         <div class="card-header">
           <span class="card-title">Comando [${esc(state.selectedCommand.line)}] ${esc(state.selectedCommand.father)}</span>
-          <span class="badge mono">${esc(state.selectedCommand.id.slice(0, 8))}</span>
+          <span class="badge mono">${esc(ownerName)} · ${esc(state.selectedCommand.id.slice(0, 8))}</span>
         </div>
         <div class="muted">Grupo: ${esc(state.selectedCommand.group)} · run_when: ${esc(state.selectedCommand.run_when)}</div>
         <div class="row-actions">
+          <button class="small primary" id="btn-cmd-prompt">Prompt del comando (.md)</button>
           ${canCtx ? '<button class="small" id="btn-attach-cmd">Adjuntar al contexto</button>' : ''}
-          ${canMsg ? '<button class="small primary" id="btn-ask-cmd">Revisar con agente</button>' : ''}
+          ${canMsg ? '<button class="small" id="btn-ask-cmd">Revisar con agente</button>' : ''}
         </div>
         <pre>${esc(JSON.stringify(state.commandDetail || state.selectedCommand, null, 2))}</pre>
       </div>
     `
-    : '<div class="card"><div class="empty">Haz clic en cualquier comando del arbol para ver su JSON exacto.</div></div>';
+    : '<div class="card"><div class="empty">Haz clic en cualquier comando del arbol (o dentro de un subrobot desplegado) para ver su JSON exacto.</div></div>';
+
+  const subPills = (r.subRobots || [])
+    .map((name) => {
+      const meta = findRobotMeta(name);
+      if (meta) {
+        return `<button class="pill-btn info" data-open-sub="${esc(meta.name)}" title="Abrir subrobot ${esc(meta.name)}">${esc(meta.name)} (${meta.commandCount ?? '?'})</button>`;
+      }
+      return `<span class="badge error" title="No existe en el .db">${esc(name)} (falta)</span>`;
+    })
+    .join('');
 
   return `
     <div class="toolbar">
-      <input type="search" id="flow-filter" placeholder="Filtrar comandos, lineas o descripciones..." value="${esc(state.flowFilter)}" style="flex:1;min-width:200px" />
+      ${lastNav ? `<button id="btn-nav-back" class="small">← Volver a ${esc(lastNav.robot)}</button>` : ''}
+      <input type="search" id="flow-filter" placeholder="Filtrar comandos, subrobots, lineas o descripciones..." value="${esc(state.flowFilter)}" style="flex:1;min-width:200px" />
       <span class="badge">${r.stats?.commands ?? 0} comandos</span>
       <span class="badge">${r.vars?.length ?? 0} variables</span>
-      <span class="badge">${r.modules?.length ?? 0} modulos declarados</span>
-      ${r.subRobots?.length ? `<span class="badge info">subrobots: ${esc(r.subRobots.join(', '))}</span>` : ''}
+      <span class="badge">${r.modules?.length ?? 0} modulos</span>
+      ${
+        r.subRobots?.length
+          ? `<button class="small" id="btn-toggle-all-subs">${hasExpanded ? 'Colapsar subrobots' : 'Desplegar subrobots'}</button>`
+          : ''
+      }
+      <button class="small primary" id="btn-robot-lint-prompt">Prompt Lint (.md · ${robotFindings.length})</button>
     </div>
+    ${subPills ? `<div class="subbar"><span class="muted">Subrobots:</span> ${subPills}</div>` : ''}
     <div class="split">
       <div class="card">
         <div class="card-header">
           <span class="card-title">${esc(r.name)} (#${esc(r.rowId)})</span>
           <span class="muted">${esc(r.profile?.description || 'Sin descripcion')}</span>
         </div>
-        ${filtered.length ? renderTreeNodes(filtered, true) : '<div class="empty">Sin comandos coincidentes.</div>'}
+        ${filtered.length ? renderTreeNodes(filtered, true, r.name) : '<div class="empty">Sin comandos coincidentes.</div>'}
       </div>
       <div>${detailHtml}</div>
     </div>
@@ -433,44 +843,143 @@ function renderVarsTab() {
 function renderLintTab() {
   const lint = state.projectData?.lint;
   if (!lint) return '<div class="empty">Sin datos de lint.</div>';
-  const findings = (lint.findings || []).filter(
-    (f) => state.lintSeverity === 'all' || f.severity === state.lintSeverity
-  );
+  const findings = visibleLintFindings();
+  const groups = groupFindings(findings);
   const canMsg = Boolean(state.caps?.message);
+
+  let activeGroup = groups.find((g) => g.rule === state.selectedLintRule) || groups[0] || null;
+  if (activeGroup) {
+    state.selectedLintRule = activeGroup.rule;
+    const promptKey = `${state.selectedProject}|${state.lintScope}|${state.selectedRobot}|${state.lintSeverity}|${activeGroup.rule}|${activeGroup.items.length}`;
+    if (state.lintPromptKey !== promptKey) {
+      state.lintPromptKey = promptKey;
+      state.lintPromptText = buildRulePrompt(activeGroup);
+    }
+  } else {
+    state.selectedLintRule = null;
+  }
+
+  const allCount = (lint.findings || []).length;
+  const robotCount = (lint.findings || []).filter(
+    (f) => String(f.robot || '').toLowerCase() === String(state.selectedRobot || '').toLowerCase()
+  ).length;
+
+  const detailHtml = activeGroup
+    ? (() => {
+        const guide = guideFor(activeGroup.rule);
+        const sevClass = activeGroup.severity === 'error' ? 'error' : activeGroup.severity === 'warn' ? 'warn' : 'info';
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <span class="badge ${sevClass}">${esc(activeGroup.severity)}</span>
+                <span class="card-title" style="margin-left:6px">${esc(guide.title)}</span>
+              </div>
+              <span class="badge mono">${esc(activeGroup.rule)} · x${activeGroup.items.length}</span>
+            </div>
+
+            <div class="diag-section">
+              <div class="diag-label">Por que puede fallar</div>
+              <div>${esc(guide.why)}</div>
+            </div>
+
+            <div class="diag-section">
+              <div class="diag-label">Como queda un flujo bien estructurado</div>
+              <pre>${esc(guide.pattern)}</pre>
+            </div>
+
+            <div class="diag-section">
+              <div class="diag-label">Ocurrencias (${activeGroup.items.length})</div>
+              <div class="occ-list">
+                ${activeGroup.items
+                  .map(
+                    (f, idx) => `
+                  <div class="occ-row">
+                    <div class="occ-main">
+                      <span class="mono"><strong>${esc(f.robot)}</strong>${f.line ? ` [${esc(f.line)}]` : ''}</span>
+                      <span class="muted">${esc(f.message)}</span>
+                    </div>
+                    <div class="occ-actions">
+                      <button class="small" data-jump-robot="${esc(f.robot)}" data-jump-line="${esc(f.line || '')}">Ir al flujo</button>
+                      <button class="small" data-occ-prompt="${idx}">Prompt</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+
+            <div class="diag-section">
+              <div class="card-header" style="margin-bottom:4px">
+                <span class="diag-label" style="margin:0">Prompt editable para agente (directo)</span>
+                <div class="row-actions" style="margin:0">
+                  <button class="small" id="btn-reset-rule-prompt">Restaurar</button>
+                  <button class="small" id="btn-copy-rule-prompt">Copiar</button>
+                  <button class="small primary" id="btn-dl-rule-prompt">Descargar .md</button>
+                  ${canMsg ? '<button class="small primary" id="btn-send-rule-prompt">Enviar al agente</button>' : ''}
+                </div>
+              </div>
+              <textarea id="lint-prompt-editor" class="prompt-box" rows="12">${esc(state.lintPromptText)}</textarea>
+            </div>
+          </div>
+        `;
+      })()
+    : '<div class="card"><div class="empty">Sin hallazgos para este filtro.</div></div>';
+
   return `
     <div class="toolbar">
       <span class="badge ${lint.counts?.error ? 'error' : 'ok'}">Salud: ${lint.score ?? '?'}/100</span>
       <span class="badge error">${lint.counts?.error ?? 0} errores</span>
       <span class="badge warn">${lint.counts?.warn ?? 0} avisos</span>
       <span class="badge info">${lint.counts?.info ?? 0} info</span>
-      <div class="spacer"></div>
+      <div class="seg">
+        <button class="small ${state.lintScope === 'all' ? 'primary' : ''}" data-lint-scope="all">Proyecto (${allCount})</button>
+        ${
+          state.selectedRobot
+            ? `<button class="small ${state.lintScope === 'robot' ? 'primary' : ''}" data-lint-scope="robot">Solo ${esc(state.selectedRobot)} (${robotCount})</button>`
+            : ''
+        }
+      </div>
       <select id="lint-sev">
         <option value="all" ${state.lintSeverity === 'all' ? 'selected' : ''}>Todas las severidades</option>
         <option value="error" ${state.lintSeverity === 'error' ? 'selected' : ''}>Solo errores</option>
         <option value="warn" ${state.lintSeverity === 'warn' ? 'selected' : ''}>Solo avisos</option>
         <option value="info" ${state.lintSeverity === 'info' ? 'selected' : ''}>Solo info</option>
       </select>
+      <div class="spacer"></div>
+      <button class="small primary" id="btn-export-all-lint">Prompt consolidado (.md)</button>
     </div>
-    <div class="card">
-      ${
-        findings.length
-          ? findings
-              .map(
-                (f, i) => `
-            <div class="doc-item">
-              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <span class="badge ${f.severity === 'error' ? 'error' : f.severity === 'warn' ? 'warn' : 'info'}">${esc(f.severity)}</span>
-                <span class="mono">${esc(f.robot)}${f.line ? ` [${esc(f.line)}]` : ''}</span>
-                <span class="badge">${esc(f.rule)}</span>
-                ${canMsg ? `<button class="small" data-fix-idx="${i}">Pedir fix</button>` : ''}
-              </div>
-              <div style="margin-top:4px">${esc(f.message)}</div>
-              ${f.fix ? `<div class="muted">Sugerencia: ${esc(f.fix)}</div>` : ''}
-            </div>`
-              )
-              .join('')
-          : '<div class="empty">Sin hallazgos para este filtro.</div>'
-      }
+    <div class="split lint-split">
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">Reglas detectadas (${groups.length})</span>
+          <span class="muted">${findings.length} ocurrencias agrupadas</span>
+        </div>
+        ${
+          groups.length
+            ? groups
+                .map((g) => {
+                  const guide = guideFor(g.rule);
+                  const active = activeGroup && activeGroup.rule === g.rule ? 'selected' : '';
+                  const sevClass = g.severity === 'error' ? 'error' : g.severity === 'warn' ? 'warn' : 'info';
+                  return `
+                  <div class="rule-row ${active}" data-lint-rule="${esc(g.rule)}">
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                      <span class="badge ${sevClass}">${esc(g.severity)}</span>
+                      <strong>${esc(guide.title)}</strong>
+                      <div class="spacer"></div>
+                      <span class="badge mono">x${g.items.length}</span>
+                    </div>
+                    <div class="muted" style="margin-top:3px">
+                      <span class="mono">${esc(g.rule)}</span> · ${esc(g.robots.slice(0, 4).join(', '))}${g.robots.length > 4 ? ` +${g.robots.length - 4}` : ''}
+                    </div>
+                  </div>`;
+                })
+                .join('')
+            : '<div class="empty">Sin hallazgos para este filtro.</div>'
+        }
+      </div>
+      <div>${detailHtml}</div>
     </div>
   `;
 }
@@ -623,6 +1132,30 @@ function renderLogsTab() {
   `;
 }
 
+function renderPromptDrawer() {
+  const d = state.promptDrawer;
+  if (!d) return '';
+  const canMsg = Boolean(state.caps?.message);
+  return `
+    <div class="modal-backdrop" id="prompt-backdrop">
+      <div class="modal-card">
+        <div class="card-header">
+          <span class="card-title">${esc(d.title)}</span>
+          <button class="small" id="btn-close-drawer">Cerrar</button>
+        </div>
+        <div class="muted" style="margin-bottom:8px">Edita el prompt libremente antes de copiarlo o descargarlo como Markdown.</div>
+        <textarea id="drawer-prompt-editor" class="prompt-box" rows="18">${esc(d.text)}</textarea>
+        <div class="row-actions">
+          <button class="small" id="btn-drawer-reset">Restaurar</button>
+          <button class="small" id="btn-drawer-copy">Copiar</button>
+          <button class="small primary" id="btn-drawer-download">Descargar .md</button>
+          ${canMsg ? '<button class="small primary" id="btn-drawer-send">Enviar al agente</button>' : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
@@ -710,11 +1243,21 @@ function render() {
           .join('')}
       </div>
       <div class="content">${bodyHtml}</div>
+      ${renderPromptDrawer()}
       ${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ''}
     </div>
   `;
 
   bindEvents();
+}
+
+function findTreeForRobot(robotName) {
+  if (state.robotData && String(state.robotData.name || '').toLowerCase() === String(robotName || '').toLowerCase()) {
+    return { tree: state.robotData.tree || [], rowId: state.robotData.rowId };
+  }
+  const cached = state.subrobotCache[String(robotName || '').toLowerCase()]?.data;
+  if (cached) return { tree: cached.tree || [], rowId: cached.rowId };
+  return { tree: [], rowId: null };
 }
 
 function bindEvents() {
@@ -727,7 +1270,10 @@ function bindEvents() {
     selRob.onchange = () => {
       const id = Number(selRob.value);
       const hit = (state.projectData?.robots || []).find((r) => r.id === id);
-      if (hit) loadRobot(state.selectedProject, hit.name, hit.id);
+      if (hit) {
+        state.navHistory = [];
+        loadRobot(state.selectedProject, hit.name, hit.id);
+      }
     };
   }
   const btnOpenPath = document.getElementById('btn-open-path');
@@ -761,6 +1307,35 @@ function bindEvents() {
       render();
     };
   });
+  const btnNavBack = document.getElementById('btn-nav-back');
+  if (btnNavBack) {
+    btnNavBack.onclick = () => {
+      const prev = state.navHistory.pop();
+      if (prev) loadRobot(state.selectedProject, prev.robot, prev.rowId);
+    };
+  }
+  const btnToggleAllSubs = document.getElementById('btn-toggle-all-subs');
+  if (btnToggleAllSubs) {
+    btnToggleAllSubs.onclick = () => {
+      if (Object.keys(state.expandedSubrobots).length > 0) collapseAllSubrobots();
+      else expandAllSubrobots();
+    };
+  }
+  const btnRobotLintPrompt = document.getElementById('btn-robot-lint-prompt');
+  if (btnRobotLintPrompt) {
+    btnRobotLintPrompt.onclick = () => {
+      const r = state.robotData;
+      if (!r) return;
+      const robotFindings = (state.projectData?.lint?.findings || []).filter(
+        (f) => String(f.robot || '').toLowerCase() === String(r.name || '').toLowerCase()
+      );
+      openPromptDrawer(
+        `Prompt Lint · ${r.name}`,
+        `${r.name}-lint.md`,
+        buildRobotLintPrompt(r.name, robotFindings)
+      );
+    };
+  }
   const flowFilter = document.getElementById('flow-filter');
   if (flowFilter) {
     flowFilter.oninput = (e) => {
@@ -785,26 +1360,46 @@ function bindEvents() {
       }
     };
   }
-  const lintSev = document.getElementById('lint-sev');
-  if (lintSev) {
-    lintSev.onchange = () => {
-      state.lintSeverity = lintSev.value;
-      render();
+  document.querySelectorAll('[data-toggle-sub]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      toggleSubrobotInline(btn.dataset.toggleSub, btn.dataset.subName);
     };
-  }
+  });
+  document.querySelectorAll('[data-open-sub]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openSubrobotView(btn.dataset.openSub);
+    };
+  });
   document.querySelectorAll('.cmd-row').forEach((el) => {
     el.onclick = () => {
       const id = el.dataset.cmdId;
       const line = el.dataset.cmdLine;
-      const cmd = findCommandInTree(state.robotData?.tree || [], (n) => n.id === id && n.line === line);
-      if (cmd) inspectCmd(cmd);
+      const owner = el.dataset.cmdRobot || state.selectedRobot;
+      const { tree, rowId } = findTreeForRobot(owner);
+      const cmd = findCommandInTree(tree, (n) => n.id === id && n.line === line);
+      if (cmd) inspectCmd(cmd, owner, rowId);
     };
   });
+  const btnCmdPrompt = document.getElementById('btn-cmd-prompt');
+  if (btnCmdPrompt) {
+    btnCmdPrompt.onclick = () => {
+      const c = state.selectedCommand;
+      if (!c) return;
+      const owner = state.selectedCommandRobot || state.selectedRobot || 'robot';
+      openPromptDrawer(
+        `Prompt comando [${c.line}] · ${owner}`,
+        `${owner}-L${String(c.line).replace(/[^a-zA-Z0-9_-]/g, '_')}.md`,
+        buildCommandPrompt(owner, c, state.commandDetail)
+      );
+    };
+  }
   const btnAttachCmd = document.getElementById('btn-attach-cmd');
   if (btnAttachCmd) {
     btnAttachCmd.onclick = () => {
       attachContext(
-        `Comando seleccionado en ${state.selectedRobot} (${state.selectedProject}):\n${JSON.stringify(state.commandDetail || state.selectedCommand, null, 2)}`
+        `Comando seleccionado en ${state.selectedCommandRobot || state.selectedRobot} (${state.selectedProject}):\n${JSON.stringify(state.commandDetail || state.selectedCommand, null, 2)}`
       );
     };
   }
@@ -812,23 +1407,133 @@ function bindEvents() {
   if (btnAskCmd) {
     btnAskCmd.onclick = () => {
       const c = state.selectedCommand;
-      sendToChat(
-        `Revisa el comando [${c.line}] (${c.father}, id=${c.id}) del robot ${state.selectedRobot} en ${state.selectedProject} y dime si tiene algun riesgo o mejora posible.`
-      );
+      const owner = state.selectedCommandRobot || state.selectedRobot;
+      sendToChat(buildCommandPrompt(owner, c, state.commandDetail));
     };
   }
-  document.querySelectorAll('[data-fix-idx]').forEach((btn) => {
+  const lintSev = document.getElementById('lint-sev');
+  if (lintSev) {
+    lintSev.onchange = () => {
+      state.lintSeverity = lintSev.value;
+      state.lintPromptKey = null;
+      render();
+    };
+  }
+  document.querySelectorAll('[data-lint-scope]').forEach((btn) => {
     btn.onclick = () => {
-      const findings = (state.projectData?.lint?.findings || []).filter(
-        (f) => state.lintSeverity === 'all' || f.severity === state.lintSeverity
-      );
-      const f = findings[Number(btn.dataset.fixIdx)];
-      if (!f) return;
-      sendToChat(
-        `Planifica un parche (rb_plan_patch) para resolver el hallazgo de lint [${f.rule}] en ${f.robot}${f.line ? ` linea ${f.line}` : ''} del proyecto ${state.selectedProject}: ${f.message}`
+      state.lintScope = btn.dataset.lintScope;
+      state.lintPromptKey = null;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-lint-rule]').forEach((el) => {
+    el.onclick = () => {
+      state.selectedLintRule = el.dataset.lintRule;
+      state.lintPromptKey = null;
+      render();
+    };
+  });
+  document.querySelectorAll('[data-jump-robot]').forEach((btn) => {
+    btn.onclick = () => jumpToFinding(btn.dataset.jumpRobot, btn.dataset.jumpLine || null);
+  });
+  document.querySelectorAll('[data-occ-prompt]').forEach((btn) => {
+    btn.onclick = () => {
+      const groups = groupFindings(visibleLintFindings());
+      const active = groups.find((g) => g.rule === state.selectedLintRule) || groups[0];
+      const item = active?.items?.[Number(btn.dataset.occPrompt)];
+      if (!item) return;
+      openPromptDrawer(
+        `Prompt puntual · ${item.robot}${item.line ? ` [${item.line}]` : ''}`,
+        `${item.robot}-${item.rule}.md`,
+        buildSingleFindingPrompt(item)
       );
     };
   });
+  const btnExportAllLint = document.getElementById('btn-export-all-lint');
+  if (btnExportAllLint) {
+    btnExportAllLint.onclick = () => {
+      const list = visibleLintFindings();
+      const label = state.lintScope === 'robot' && state.selectedRobot ? state.selectedRobot : 'proyecto';
+      openPromptDrawer(
+        `Prompt Lint consolidado · ${label}`,
+        `${label}-lint.md`,
+        buildRobotLintPrompt(label, list)
+      );
+    };
+  }
+  const lintEditor = document.getElementById('lint-prompt-editor');
+  if (lintEditor) {
+    lintEditor.oninput = (e) => {
+      state.lintPromptText = e.target.value;
+    };
+  }
+  const btnResetRulePrompt = document.getElementById('btn-reset-rule-prompt');
+  if (btnResetRulePrompt) {
+    btnResetRulePrompt.onclick = () => {
+      state.lintPromptKey = null;
+      render();
+    };
+  }
+  const btnCopyRulePrompt = document.getElementById('btn-copy-rule-prompt');
+  if (btnCopyRulePrompt) {
+    btnCopyRulePrompt.onclick = () => copyText(state.lintPromptText);
+  }
+  const btnDlRulePrompt = document.getElementById('btn-dl-rule-prompt');
+  if (btnDlRulePrompt) {
+    btnDlRulePrompt.onclick = () => downloadMarkdown(`lint-${state.selectedLintRule || 'prompt'}.md`, state.lintPromptText);
+  }
+  const btnSendRulePrompt = document.getElementById('btn-send-rule-prompt');
+  if (btnSendRulePrompt) {
+    btnSendRulePrompt.onclick = () => sendToChat(state.lintPromptText);
+  }
+  const drawerEditor = document.getElementById('drawer-prompt-editor');
+  if (drawerEditor) {
+    drawerEditor.oninput = (e) => {
+      if (state.promptDrawer) state.promptDrawer.text = e.target.value;
+    };
+  }
+  const btnCloseDrawer = document.getElementById('btn-close-drawer');
+  if (btnCloseDrawer) {
+    btnCloseDrawer.onclick = () => {
+      state.promptDrawer = null;
+      render();
+    };
+  }
+  const promptBackdrop = document.getElementById('prompt-backdrop');
+  if (promptBackdrop) {
+    promptBackdrop.onclick = (e) => {
+      if (e.target === promptBackdrop) {
+        state.promptDrawer = null;
+        render();
+      }
+    };
+  }
+  const btnDrawerReset = document.getElementById('btn-drawer-reset');
+  if (btnDrawerReset) {
+    btnDrawerReset.onclick = () => {
+      if (!state.promptDrawer) return;
+      state.promptDrawer.text = state.promptDrawer.defaultText;
+      render();
+    };
+  }
+  const btnDrawerCopy = document.getElementById('btn-drawer-copy');
+  if (btnDrawerCopy) {
+    btnDrawerCopy.onclick = () => {
+      if (state.promptDrawer) copyText(state.promptDrawer.text);
+    };
+  }
+  const btnDrawerDownload = document.getElementById('btn-drawer-download');
+  if (btnDrawerDownload) {
+    btnDrawerDownload.onclick = () => {
+      if (state.promptDrawer) downloadMarkdown(state.promptDrawer.filename, state.promptDrawer.text);
+    };
+  }
+  const btnDrawerSend = document.getElementById('btn-drawer-send');
+  if (btnDrawerSend) {
+    btnDrawerSend.onclick = () => {
+      if (state.promptDrawer) sendToChat(state.promptDrawer.text);
+    };
+  }
   const cmdSearchBtn = document.getElementById('cmd-search-btn');
   const cmdSearchInp = document.getElementById('cmd-search-input');
   if (cmdSearchBtn && cmdSearchInp) {
