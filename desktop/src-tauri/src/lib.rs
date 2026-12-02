@@ -118,7 +118,7 @@ fn save_markdown_file(path: String, content: String) -> Result<(), String> {
     let target = Path::new(&path);
     if target
         .extension()
-        .and_then(|e| e.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .map(|e| !e.eq_ignore_ascii_case("md"))
         .unwrap_or(true)
     {
@@ -155,7 +155,7 @@ fn watch_db(
         .to_path_buf();
     let db_name = target
         .file_name()
-        .and_then(|n| n.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("robot.db")
         .to_ascii_lowercase();
 

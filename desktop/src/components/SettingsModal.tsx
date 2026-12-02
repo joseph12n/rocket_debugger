@@ -29,13 +29,17 @@ export function SettingsModal({
   if (!open) return null;
 
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center px-4"
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+      <button
+        type="button"
+        aria-label="Cerrar ajustes"
+        onClick={onClose}
+        className="fixed inset-0 bg-black/60 backdrop-blur-[1px] cursor-default"
+      />
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        className="relative z-10 w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] shadow-2xl overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">Ajustes</h2>

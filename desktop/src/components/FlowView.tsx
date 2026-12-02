@@ -185,38 +185,44 @@ export function FlowView({
           const isExpanded = Boolean(expandedSubrobots[expandKey]);
           const subMeta = n.subrobot ? robotIndex.get(n.subrobot.toLowerCase()) : undefined;
 
+          let rowTone = 'hover:bg-[var(--bg-hover)]';
+          if (isSelected) {
+            rowTone = 'bg-[var(--bg-selected)] ring-1 ring-inset ring-[var(--accent)]/60';
+          } else if (n.has_live_error) {
+            rowTone = 'bg-[var(--danger-soft)]/50 hover:bg-[var(--danger-soft)]';
+          }
+
           return (
             <div key={`${ownerRobot}-${n.id}-${n.line}`}>
               <div
-                onClick={() => onSelectNode(n, ownerRobot)}
-                className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-colors my-0.5 ${
-                  isSelected
-                    ? 'bg-[var(--bg-selected)] ring-1 ring-inset ring-[var(--accent)]/60'
-                    : n.has_live_error
-                    ? 'bg-[var(--danger-soft)]/50 hover:bg-[var(--danger-soft)]'
-                    : 'hover:bg-[var(--bg-hover)]'
-                }`}
+                className={`group flex items-center gap-2 px-2 py-1 rounded-md transition-colors my-0.5 ${rowTone}`}
               >
-                <span className="font-mono-code text-[11px] text-[var(--text-muted)] min-w-[36px] shrink-0">
-                  [{n.line}]
-                </span>
-
-                {n.has_live_error && (
-                  <span title="Error vivo en logs" className="text-[var(--danger)] shrink-0">
-                    <AlertCircle className="w-3.5 h-3.5" />
+                <button
+                  type="button"
+                  onClick={() => onSelectNode(n, ownerRobot)}
+                  className="flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
+                >
+                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] min-w-[36px] shrink-0">
+                    [{n.line}]
                   </span>
-                )}
 
-                <span className={`font-mono-code text-xs font-semibold shrink-0 ${cmdColor(n.cmd, n.group)}`}>
-                  {label}
-                </span>
+                  {n.has_live_error && (
+                    <span title="Error vivo en logs" className="text-[var(--danger)] shrink-0">
+                      <AlertCircle className="w-3.5 h-3.5" />
+                    </span>
+                  )}
 
-                <span className="text-xs text-[var(--text-primary)] truncate flex-1">
-                  {n.desc || n.params}
-                </span>
+                  <span className={`font-mono-code text-xs font-semibold shrink-0 ${cmdColor(n.cmd, n.group)}`}>
+                    {label}
+                  </span>
+
+                  <span className="text-xs text-[var(--text-primary)] truncate flex-1">
+                    {n.desc || n.params}
+                  </span>
+                </button>
 
                 {n.subrobot && subMeta && (
-                  <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => onToggleSubrobot(expandKey, subMeta.name)}

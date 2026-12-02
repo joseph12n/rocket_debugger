@@ -30,7 +30,7 @@ jobs:
       - name: compilar desktop
         working-directory: desktop
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npx tauri build
 
       - name: empaquetar

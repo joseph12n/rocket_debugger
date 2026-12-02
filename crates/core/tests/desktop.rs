@@ -12,6 +12,74 @@ fn encode(value: &serde_json::Value) -> String {
     base64::engine::general_purpose::STANDARD.encode(value.to_string().as_bytes())
 }
 
+fn main_snapshot(description: &str, wait_secs: &str, wait_desc: &str) -> serde_json::Value {
+    json!({
+        "project": {
+            "profile": { "name": "main", "description": description },
+            "modules": [],
+            "vars": [
+                { "name": "api_key", "data": "supersecreto123", "defaultValue": "supersecreto123", "type": "string", "category": "CREDS" },
+                { "name": "correo", "data": "usuario@ejemplo.com", "defaultValue": "", "type": "string", "category": "CFG" },
+                { "name": "sin_uso", "data": "hola", "defaultValue": "", "type": "string", "category": "TMP" }
+            ],
+            "commands": [
+                {
+                    "id": "tc-1",
+                    "line": 1,
+                    "father": "trycatch",
+                    "group": "logic",
+                    "command": "",
+                    "description": "Bloque raiz",
+                    "children": [
+                        {
+                            "id": "sub-1",
+                            "line": "1.1",
+                            "father": "execRocketBotDB",
+                            "group": "system",
+                            "command": "sub_ok",
+                            "description": "Llama subrobot valido",
+                            "children": [],
+                            "else": []
+                        },
+                        {
+                            "id": "sub-2",
+                            "line": "1.2",
+                            "father": "execRocketBotDB",
+                            "group": "system",
+                            "command": "sub_faltante",
+                            "description": "Llama subrobot inexistente",
+                            "children": [],
+                            "else": []
+                        }
+                    ],
+                    "else": [
+                        {
+                            "id": "stop-1",
+                            "line": "1.3",
+                            "father": "stop_all",
+                            "group": "system",
+                            "command": "",
+                            "description": "Detiene sin log",
+                            "children": [],
+                            "else": []
+                        }
+                    ]
+                },
+                {
+                    "id": "wait-1",
+                    "line": 2,
+                    "father": "wait",
+                    "group": "system",
+                    "command": wait_secs,
+                    "description": wait_desc,
+                    "children": [],
+                    "else": []
+                }
+            ]
+        }
+    })
+}
+
 fn create_fixture_db(dir: &Path) -> std::path::PathBuf {
     let db_path = dir.join("robot.db");
     let conn = Connection::open(&db_path).expect("creo db");
@@ -21,137 +89,8 @@ fn create_fixture_db(dir: &Path) -> std::path::PathBuf {
     )
     .expect("tabla bots");
 
-    let main_v1 = json!({
-        "project": {
-            "profile": { "name": "main", "description": "Orquestador principal" },
-            "modules": [],
-            "vars": [
-                { "name": "api_key", "data": "supersecreto123", "defaultValue": "supersecreto123", "type": "string", "category": "CREDS" },
-                { "name": "correo", "data": "usuario@ejemplo.com", "defaultValue": "", "type": "string", "category": "CFG" },
-                { "name": "sin_uso", "data": "hola", "defaultValue": "", "type": "string", "category": "TMP" }
-            ],
-            "commands": [
-                {
-                    "id": "tc-1",
-                    "line": 1,
-                    "father": "trycatch",
-                    "group": "logic",
-                    "command": "",
-                    "description": "Bloque raiz",
-                    "children": [
-                        {
-                            "id": "sub-1",
-                            "line": "1.1",
-                            "father": "execRocketBotDB",
-                            "group": "system",
-                            "command": "sub_ok",
-                            "description": "Llama subrobot valido",
-                            "children": [],
-                            "else": []
-                        },
-                        {
-                            "id": "sub-2",
-                            "line": "1.2",
-                            "father": "execRocketBotDB",
-                            "group": "system",
-                            "command": "sub_faltante",
-                            "description": "Llama subrobot inexistente",
-                            "children": [],
-                            "else": []
-                        }
-                    ],
-                    "else": [
-                        {
-                            "id": "stop-1",
-                            "line": "1.3",
-                            "father": "stop_all",
-                            "group": "system",
-                            "command": "",
-                            "description": "Detiene sin log",
-                            "children": [],
-                            "else": []
-                        }
-                    ]
-                },
-                {
-                    "id": "wait-1",
-                    "line": 2,
-                    "father": "wait",
-                    "group": "system",
-                    "command": "20",
-                    "description": "Espera larga",
-                    "children": [],
-                    "else": []
-                }
-            ]
-        }
-    });
-
-    let main_v2 = json!({
-        "project": {
-            "profile": { "name": "main", "description": "Orquestador principal v2" },
-            "modules": [],
-            "vars": [
-                { "name": "api_key", "data": "supersecreto123", "defaultValue": "supersecreto123", "type": "string", "category": "CREDS" },
-                { "name": "correo", "data": "usuario@ejemplo.com", "defaultValue": "", "type": "string", "category": "CFG" },
-                { "name": "sin_uso", "data": "hola", "defaultValue": "", "type": "string", "category": "TMP" }
-            ],
-            "commands": [
-                {
-                    "id": "tc-1",
-                    "line": 1,
-                    "father": "trycatch",
-                    "group": "logic",
-                    "command": "",
-                    "description": "Bloque raiz",
-                    "children": [
-                        {
-                            "id": "sub-1",
-                            "line": "1.1",
-                            "father": "execRocketBotDB",
-                            "group": "system",
-                            "command": "sub_ok",
-                            "description": "Llama subrobot valido",
-                            "children": [],
-                            "else": []
-                        },
-                        {
-                            "id": "sub-2",
-                            "line": "1.2",
-                            "father": "execRocketBotDB",
-                            "group": "system",
-                            "command": "sub_faltante",
-                            "description": "Llama subrobot inexistente",
-                            "children": [],
-                            "else": []
-                        }
-                    ],
-                    "else": [
-                        {
-                            "id": "stop-1",
-                            "line": "1.3",
-                            "father": "stop_all",
-                            "group": "system",
-                            "command": "",
-                            "description": "Detiene sin log",
-                            "children": [],
-                            "else": []
-                        }
-                    ]
-                },
-                {
-                    "id": "wait-1",
-                    "line": 2,
-                    "father": "wait",
-                    "group": "system",
-                    "command": "30",
-                    "description": "Espera mas larga",
-                    "children": [],
-                    "else": []
-                }
-            ]
-        }
-    });
+    let main_v1 = main_snapshot("Orquestador principal", "20", "Espera larga");
+    let main_v2 = main_snapshot("Orquestador principal v2", "30", "Espera mas larga");
 
     let sub_ok = json!({
         "project": {

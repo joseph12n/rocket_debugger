@@ -278,12 +278,16 @@ export function App() {
     let unlisten: (() => void) | null = null;
     listenDatabaseChanged(() => {
       if (!active) return;
-      openDatabase(project.db_path, logsDirOverride, selectedRobotName).then(() => {
-        showToast('Base de datos actualizada automaticamente');
-      });
-    }).then((fn) => {
-      unlisten = fn;
-    });
+      void openDatabase(project.db_path, logsDirOverride, selectedRobotName)
+        .then(() => {
+          showToast('Base de datos actualizada automaticamente');
+        })
+        .catch(() => void 0);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => void 0);
     return () => {
       active = false;
       if (unlisten) unlisten();
@@ -628,11 +632,11 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] text-xs text-[var(--text-secondary)] cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Search className="w-3.5 h-3.5" />
+                <Search className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Ir a...</span>
-                <kbd className="font-mono-code text-[10px] px-1 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                <kbd className="font-mono-code text-[10px] px-1 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
                   Ctrl+K
                 </kbd>
               </button>
