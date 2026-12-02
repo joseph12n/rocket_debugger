@@ -1,6 +1,8 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -18,6 +20,14 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn serve(listener: TcpListener, settings: Settings) -> io::Result<()> {
+    serve_until(listener, settings, Arc::new(AtomicBool::new(false)))
+}
+
+pub fn serve_until(
+    listener: TcpListener,
+    settings: Settings,
+    stop: Arc<AtomicBool>,
+) -> io::Result<()> {
     let address = listener.local_addr()?;
     if !is_loopback(address) {
         return Err(io::Error::new(
@@ -26,15 +36,24 @@ pub fn serve(listener: TcpListener, settings: Settings) -> io::Result<()> {
         ));
     }
 
+    listener.set_nonblocking(true)?;
+
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         match listener.accept() {
             Ok((stream, _peer)) => {
+                let _ = stream.set_nonblocking(false);
                 let settings = settings.clone();
                 std::thread::Builder::new()
                     .name("rocketdebug-mcp-http".to_string())
                     .spawn(move || {
                         let _ = handle_connection(stream, &settings);
                     })?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(80));
             }
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(error),

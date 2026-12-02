@@ -11,7 +11,7 @@ mod http;
 mod protocol;
 mod tools;
 
-pub use http::{serve, MAX_BODY_BYTES};
+pub use http::{serve, serve_until, MAX_BODY_BYTES};
 
 #[derive(Clone)]
 pub struct ExecSettings {
