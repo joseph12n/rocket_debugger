@@ -2,10 +2,37 @@
 
 Suite open-source para depurar, inspeccionar y editar flujos de **Rocketbot RPA** (`robot.db`) con agentes IA y un visualizador interactivo.
 
-Combina dos capas complementarias en un solo repositorio:
+Combina tres capas complementarias en un solo repositorio:
 
-1. **Motor de depuración en Rust (`crates/`)**: lee `robot.db` en solo-lectura, atribuye errores de logs al snapshot que estaba vivo cuando ocurrieron, redacta credenciales/rutas/correos y emite **context packs** de ~2k tokens (~6-10x menos contexto que el JSON crudo).
-2. **Rocketbot Studio MCP + Visualizador interactivo (`studio/`)**: servidor MCP completo en Node.js (33 herramientas de agente + 6 herramientas de UI + MCP App `ui://rocketbot/app.html`) con parcheo seguro (`rb_plan_patch` / `rb_apply_patch` con backup automático y `confirm=true`), CRUD de robots/duplicados, diff campo a campo, inspección de módulos, catálogo de comandos, documentación offline y un **visualizador interactivo dual** (funciona como **MCP App** embebida y como **aplicación web local** en el navegador).
+1. **App de escritorio nativa en Rust (`desktop/`, Tauri v2 + React + TypeScript + Tailwind v4)**: doble clic en Windows (`.exe` portable o instalador NSIS) sin instalar Node ni consola. Enlaza directamente con `rocketdebug-core` en memoria en modo estrictamente solo-lectura sobre `robot.db`: selector nativo de archivo `.db` (sin ambigüedad si hay varios `.db` en la carpeta), subrobots desplegables inline sin perder contexto, errores vivos atribuidos por snapshot, 18 reglas de lint agrupadas con guía de diagnóstico, diff entre versiones, paleta `Ctrl+K`, recarga automática (`notify`), tema claro/oscuro, servidor MCP embebido opcional y exportación directa de prompts `.md` editables y redactados automáticamente.
+2. **Motor de depuración en Rust (`crates/`)**: lee `robot.db` en solo-lectura, atribuye errores de logs al snapshot que estaba vivo cuando ocurrieron, redacta credenciales/rutas/correos, expone la API JSON `/api/desktop/*` y emite **context packs** de ~2k tokens (~6-10x menos contexto que el JSON crudo).
+3. **Rocketbot Studio MCP + Visualizador interactivo (`studio/`)**: servidor MCP completo en Node.js (33 herramientas de agente + 6 herramientas de UI + MCP App `ui://rocketbot/app.html`) con parcheo seguro (`rb_plan_patch` / `rb_apply_patch` con backup automático y `confirm=true`), CRUD de robots/duplicados, diff campo a campo, inspección de módulos, catálogo de comandos, documentación offline y un **visualizador interactivo dual** (funciona como **MCP App** embebida y como **aplicación web local** en el navegador).
+
+## App de escritorio nativa (`desktop/`)
+
+### Descarga directa (Windows)
+
+Cada build de `main` publica el artifact `rocket-debugger-desktop-windows` en la pestaña **Actions**, y cada tag `v*` adjunta en **GitHub Releases** el ejecutable portable `rocket_debugger-portable.exe` y el instalador NSIS (`*-setup.exe`), junto a `rocketdebug.exe` y `rocketdebug-mcp.exe`.
+
+### Desarrollo local (modo navegador + backend Rust o ventana Tauri)
+
+```bash
+# Terminal 1: API JSON de depuración sobre Rust
+cargo run -p rocketdebug-mcp -- --http 8765
+
+# Terminal 2: frontend React + Vite (http://127.0.0.1:5173)
+cd desktop
+npm install
+npm run dev
+```
+
+Para compilar la ventana nativa de escritorio en Windows (requiere toolchain MSVC + WebView2):
+
+```bash
+cd desktop
+npm ci
+npx tauri build
+```
 
 ## Inicio rápido (Visualizador + MCP Studio)
 
@@ -26,8 +53,6 @@ Abre `http://127.0.0.1:8766/` en tu navegador para ver **Rocketbot Studio Inspec
 - **Módulos y Catálogo**: buscador unificado sobre comandos nativos y módulos externos instalados en Studio.
 - **Docs Rocketbot**: búsqueda local sobre `docs.rocketbot.com` (poblar con `npm run docs:crawl`).
 - **Logs y Backups**: archivos recientes, líneas de error y backups automáticos de `.db`.
-
-> **Dirección de producto (Desktop en Rust):** el visualizador web/MCP sirve como base iterativa de depuración; el objetivo siguiente es empaquetar esta experiencia de depuración como app de escritorio nativa sobre `rocketdebug-core` (doble clic, selector de `.db` sin consola ni Node).
 
 ### Conectar el MCP en cualquier cliente (Antigravity, Claude Desktop, Cursor, etc.)
 
@@ -92,8 +117,9 @@ La ejecución desde el motor Rust pasa por `run_robot` (broker con cola FIFO, de
 
 ```text
 robot.db (N dbs) ──┐
-logs/*.log ────────┼──▶ rocketdebug-core (Rust) ──┬──▶ context pack markdown (~2k tokens)
-catalogo / reglas ─┘                              ├──▶ rocketdebug-mcp (stdio / HTTP + redirección 302)
+logs/*.log ────────┼──▶ rocketdebug-core (Rust) ──┬──▶ desktop/ (Tauri v2 + React/TS/Tailwind) — app nativa
+catalogo / reglas ─┘                              ├──▶ context pack markdown (~2k tokens)
+                                                  ├──▶ rocketdebug-mcp (stdio / HTTP + /api/desktop/* + 302)
                                                   └──▶ registro problems.db
 
 robot.db / *.db ───┐

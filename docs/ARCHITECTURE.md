@@ -2,9 +2,10 @@
 
 ## Que es y que no es
 
-El proyecto une dos capas con responsabilidades claras y separadas:
+El proyecto une tres capas con responsabilidades claras y separadas:
 
-- **Motor de depuracion (`crates/`, Rust):** motor de deteccion y suministro de contexto en solo-lectura sobre `robot.db` (atribucion temporal de errores, context packs de ~2k tokens, redaccion, broker de ejecucion y registro `problems.db`). Nunca escribe `robot.db`.
+- **Motor de depuracion (`crates/`, Rust):** motor de deteccion y suministro de contexto en solo-lectura sobre `robot.db` (atribucion temporal de errores, 18 reglas de lint unificadas con guias de diagnostico, context packs de ~2k tokens, redaccion automatica, prompts `.md`, broker de ejecucion y registro `problems.db`). Nunca escribe `robot.db`.
+- **App de escritorio nativa (`desktop/`, Tauri v2 + React + TypeScript + Tailwind v4):** shell nativo en Rust que enlaza directamente contra `rocketdebug-core` y `rocketdebug-mcp` sin requerir Node.js en ejecucion. Expone dialogo nativo de archivo `.db`, recarga automatica por cambios en disco (`notify`), vista de 3 zonas redimensionable (sidebar, flujo/lint/errores/variables/diff, inspector/editor de prompt `.md`) y toggle opcional de servidor MCP en loopback (`127.0.0.1`).
 - **Studio MCP y visualizador (`studio/`, Node.js >= 22.5):** servidor MCP completo para inspeccionar y editar flujos con `rb_plan_patch` / `rb_apply_patch` (siempre con backup automatico previo y `confirm=true`), CLI `rb`, y el visualizador interactivo **Rocketbot Studio Inspector** que corre tanto como MCP App (`ui://rocketbot/app.html`) como en navegador web (`127.0.0.1:8766`).
 
 ## Capas
@@ -253,3 +254,24 @@ campo el analisis compartido con el analisis individual de cada robot.
 Ademas, los hechos leen solo la fila del snapshot que necesitan (`load_latest_snapshot` o
 `load_snapshot`), no el historial entero: una version vieja corrupta ya no bloquea el analisis de la
 ultima, y el coste deja de crecer con las versiones que no se van a mirar.
+
+### App de escritorio nativa (`desktop/` + `crates/core/src/desktop.rs`)
+
+La app de escritorio v1 es estrictamente de **solo-lectura** sobre `robot.db` y comparte el 100% de la
+logica de analisis en Rust (`rocketdebug_core::desktop` y `rocketdebug_core::guides`):
+
+- **18 reglas unificadas con guia modular:** combina las 8 reglas nativas de `rocketdebug-core` con 10
+  reglas estructurales (`CATCH_VACIO`, `TRY_VACIO`, `CATCH_SIN_LOG`, `SUBROBOT_INEXISTENTE`,
+  `SECRETO_LITERAL`, `COMANDO_RIESGOSO`, `MODULO_NO_DECLARADO`, `ESPERA_FIJA`, `BLOQUE_PYTHON`,
+  `ROBOT_VACIO`, `ROBOT_HUERFANO`). Cada regla declara severidad, tipo (`accionable` o `higiene`),
+  por que puede fallar, patron recomendado y solucion directa.
+- **Prompts directos sin relleno:** `build_prompt` genera Markdown editable enfocado en causa, ubicacion
+  exacta (`id` y `line`), evidencia y accion esperada, redactando credenciales, correos y rutas locales
+  automaticamente, con opcion de adjuntar el Context Pack (~2k tokens) del robot.
+- **Puente dual (`desktop/src/api/bridge.ts`):** dentro de Tauri v2 invoca comandos Rust directos por IPC
+  (`invoke()`); en desarrollo web o pruebas en navegador usa la API JSON equivalente en `rocketdebug-mcp`
+  (`/api/desktop/discover`, `/api/desktop/project`, `/api/desktop/robot`, `/api/desktop/diff`,
+  `/api/desktop/prompt`).
+- **Aislamiento de workspace:** `desktop/src-tauri/Cargo.toml` declara `[workspace]` propio para que
+  `cargo test --all` y `scripts/gate.ps1` en entornos GNU/Linux no dependan de WebView2/MSVC, mientras CI
+  en `windows-latest` compila y empaqueta el ejecutable portable y el instalador NSIS.
