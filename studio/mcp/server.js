@@ -106,8 +106,11 @@ function main() {
   });
   process.stdin.on('end', () => {
     const check = () => {
-      if (inFlight === 0) process.exit(0);
-      else setTimeout(check, 50);
+      if (inFlight === 0) {
+        process.stdout.end();
+      } else {
+        setTimeout(check, 20);
+      }
     };
     check();
   });
