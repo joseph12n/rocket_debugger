@@ -53,6 +53,19 @@ try {
             Pop-Location
         }
     }
+    if (-not $Quick -and (Test-Path 'desktop\node_modules') -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Write-Host '==> desktop build' -ForegroundColor Cyan
+        Push-Location 'desktop'
+        try {
+            & npm run build
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "FALLO: desktop build (exit $LASTEXITCODE)" -ForegroundColor Red
+                exit $LASTEXITCODE
+            }
+        } finally {
+            Pop-Location
+        }
+    }
 } finally {
     Pop-Location
 }

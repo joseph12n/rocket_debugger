@@ -15,15 +15,31 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            .
+            desktop/src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - run: cargo test --all
       - run: cargo build --release --all
 
+      - name: compilar desktop
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build
+
       - name: empaquetar
         run: |
-          mkdir dist
-          copy target\release\rocketdebug.exe dist\
-          copy target\release\rocketdebug-mcp.exe dist\
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\rocketdebug.exe dist\
+          Copy-Item target\release\rocketdebug-mcp.exe dist\
+          Copy-Item desktop\src-tauri\target\release\rocket_debugger.exe dist\rocket_debugger-portable.exe
+          Copy-Item desktop\src-tauri\target\release\bundle\nsis\*.exe dist\
 
       - uses: actions/upload-artifact@v4
         with:
@@ -35,4 +51,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$env:TAG" dist\rocketdebug.exe dist\rocketdebug-mcp.exe --title "$env:TAG" --generate-notes --latest
+        run: |
+          $assets = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
+          gh release create "$env:TAG" $assets --title "$env:TAG" --generate-notes --latest
