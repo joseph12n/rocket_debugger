@@ -17,5 +17,6 @@ studio/config.json
 studio/artifacts/
 desktop/node_modules/
 desktop/dist/
+desktop/.vite/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/

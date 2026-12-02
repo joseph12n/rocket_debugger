@@ -31,8 +31,14 @@ struct McpHandle {
 
 #[derive(Default)]
 pub struct AppState {
+    initial_db: Mutex<Option<String>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
     mcp: Mutex<Option<McpHandle>>,
+}
+
+#[tauri::command]
+fn initial_db_path(state: State<'_, AppState>) -> Option<String> {
+    state.initial_db.lock().ok().and_then(|g| g.clone())
 }
 
 fn push_discovered(out: &mut Vec<DiscoveredDb>, seen: &mut HashSet<String>, path: PathBuf) {
@@ -279,10 +285,19 @@ fn toggle_mcp_server(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    run_with_initial_db(None);
+}
+
+pub fn run_with_initial_db(initial_db: Option<String>) {
+    let state = AppState {
+        initial_db: Mutex::new(initial_db),
+        ..AppState::default()
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
+        .manage(state)
         .invoke_handler(tauri::generate_handler![
+            initial_db_path,
             discover_databases,
             load_project,
             load_robot,

@@ -2,10 +2,10 @@
 
 [package]
 name = "rocket-debugger-desktop"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
-description = "Aplicacion de escritorio nativa para depurar robots Rocketbot"
+description = "Aplicacion de escritorio nativa, servidor MCP y CLI todo-en-uno para Rocketbot"
 
 [lib]
 name = "rocket_debugger_desktop_lib"
@@ -20,9 +20,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 rocketdebug-core = { path = "../../crates/core" }
+rocketdebug-cli = { path = "../../crates/cli" }
 rocketdebug-mcp = { path = "../../crates/mcp" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 notify = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

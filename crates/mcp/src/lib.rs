@@ -9,9 +9,11 @@ use rocketdebug_core::pack::DEFAULT_LOG_FILES;
 
 mod http;
 mod protocol;
+mod runner;
 mod tools;
 
 pub use http::{serve, serve_until, MAX_BODY_BYTES};
+pub use runner::run_cli;
 
 #[derive(Clone)]
 pub struct ExecSettings {
