@@ -1,138 +1,128 @@
 # rocket_debugger
 
-Depurador de flujos de Rocketbot RPA. Lee `robot.db` en solo-lectura, atribuye errores al
-snapshot que estaba vivo cuando ocurrieron, y emite un **context pack** de ~2k tokens que un
-agente puede leer de una vez en lugar del JSON crudo (10x menos contexto).
+Suite open-source para depurar, inspeccionar y editar flujos de **Rocketbot RPA** (`robot.db`) con agentes IA y un visualizador interactivo.
 
-No es un IDE ni un editor visual. Es el motor de deteccion y el suministro de contexto.
-**Todo cambio en un robot pasa por el agente**, nunca por esta herramienta.
+Combina dos capas complementarias en un solo repositorio:
 
-## Estado
+1. **Motor de depuración en Rust (`crates/`)**: lee `robot.db` en solo-lectura, atribuye errores de logs al snapshot que estaba vivo cuando ocurrieron, redacta credenciales/rutas/correos y emite **context packs** de ~2k tokens (~6-10x menos contexto que el JSON crudo).
+2. **Rocketbot Studio MCP + Visualizador interactivo (`studio/`)**: servidor MCP completo en Node.js (33 herramientas de agente + 6 herramientas de UI + MCP App `ui://rocketbot/app.html`) con parcheo seguro (`rb_plan_patch` / `rb_apply_patch` con backup automático y `confirm=true`), CRUD de robots/duplicados, diff campo a campo, inspección de módulos, catálogo de comandos, documentación offline y un **visualizador interactivo dual** (funciona como **MCP App** embebida y como **aplicación web local** en el navegador).
 
-Fase 0 cerrada: prototipo validado sobre 28 robots reales en 3 dbs.
+## Inicio rápido (Visualizador + MCP Studio)
 
-| Medido | Valor |
+Requisitos: **Node.js >= 22.5** (incluye `node:sqlite` nativo). No necesitas tener Rocketbot Studio instalado para probar el demo o inspeccionar archivos `.db`.
+
+```bash
+cd studio
+npm install
+npm run demo
+npm run web
+```
+
+Abre `http://127.0.0.1:8766/` en tu navegador para ver **Rocketbot Studio Inspector**:
+
+- **Flujo**: árbol jerárquico interactivo de comandos con filtro e inspector JSON por nodo.
+- **Variables**: estado (`usada` / `sin usar`), `data`, `defaultValue` y flags (`CONST`, `DISABLED`).
+- **Lint**: puntuación de salud (0-100), hallazgos priorizados y sugerencias de corrección.
+- **Módulos y Catálogo**: buscador unificado sobre comandos nativos y módulos externos instalados en Studio.
+- **Docs Rocketbot**: búsqueda local sobre `docs.rocketbot.com` (poblar con `npm run docs:crawl`).
+- **Logs y Backups**: archivos recientes, líneas de error y backups automáticos de `.db`.
+
+### Conectar el MCP en cualquier cliente (Antigravity, Claude Desktop, Cursor, etc.)
+
+```json
+{
+  "mcpServers": {
+    "rocketbot-studio": {
+      "command": "node",
+      "args": ["/ruta/a/rocket_debugger/studio/mcp/server.js"],
+      "env": {
+        "ROCKETBOT_HOME": "/ruta/a/Rocketbot",
+        "ROCKETBOT_PROJECTS": "/ruta/a/tus_proyectos"
+      }
+    }
+  }
+}
+```
+
+- En clientes compatibles con **MCP Apps** (como Antigravity), llama a `rb_open_app` para abrir el visualizador directamente en el panel lateral o vista global (`ui://rocketbot/app.html`).
+- Toda operación de escritura (`rb_apply_patch`, `rb_create_robot`, `rb_clone_robot`, `rb_rename_robot`, `rb_delete_robot`, `rb_delete_robot_row`, `rb_dedupe_robots`, `rb_restore_backup`) exige `confirm=true` y genera un backup automático en `studio/backups/`.
+- El servidor web (`npm run web`) solo escucha en loopback (`127.0.0.1`) y expone únicamente las 6 herramientas de lectura/previsualización (`rb_app_*`).
+
+### Variables de entorno opcionales (`studio/`)
+
+| Variable | Uso |
 |---|---|
-| Contexto crudo (JSON pretty) | 102.052 tokens |
-| Contexto renderizado | 16.326 tokens |
-| Ratio | 6,3x (1,8x en robots de 3 nodos, 10x en el de 32) |
-| Defecto critico encontrado | 34 lineas duplicadas en 13 robots |
+| `ROCKETBOT_HOME` | Carpeta de instalación de Rocketbot Studio (habilita catálogo nativo, módulos y logs de Studio). |
+| `ROCKETBOT_EXE` | Ruta explícita a `rocketbot.exe` (para `rb_run_robot`). |
+| `ROCKETBOT_PROJECTS` | Carpetas raíz separadas por `;` (Windows) o `:` (Unix) donde autodescubrir archivos `.db`. |
+| `ROCKETBOT_DEFAULT_PROJECT` | Carpeta o archivo `.db` por defecto. |
+| `ROCKETBOT_STUDIO_PORT` | Puerto HTTP de `npm run web` (por defecto `8766`). |
+| `ROCKETDEBUG_INBOX_URL` | Enlace opcional de vuelta a la bandeja de entrada de `rocketdebug-mcp`. |
 
-Ver [`docs/FINDINGS.md`](docs/FINDINGS.md) para el informe completo de la fase 0.
+También puedes copiar [`studio/config.example.json`](studio/config.example.json) a `studio/config.json` (gitignored).
 
-## Por que existe
+## Redirección desde `rocketdebug-mcp` al visualizador Studio
 
-Un robot de 300 comandos son ~250k tokens de JSON: no entra en ninguna ventana de contexto,
-ni en la del agente ni en la de una persona. El 70% de ese JSON es metadata de ejecucion
-(`img`, `screenshot`, `time`, `execute_debugg`) que no aporta nada para entender el flujo.
+Si ejecutas el motor Rust (`rocketdebug-mcp --http 8765`) junto al visualizador Studio (`npm run web` en `8766`), define `ROCKETDEBUG_STUDIO_URL`:
 
-Y un error de hace tres versiones no es un error de hoy. Sin atribucion temporal, cualquier
-panel miente sobre que esta roto.
+```powershell
+$env:ROCKETDEBUG_STUDIO_URL = "http://127.0.0.1:8766"
+cargo run -p rocketdebug-mcp -- --http 8765
+```
 
-## Uso
+- `GET /` y `GET /studio` redirigen (`302 Found`) al visualizador **Rocketbot Studio Inspector** conservando los parámetros de consulta (`?robot=...&db=...&line=...&tab=...`), de modo que los enlaces emitidos por `ui_render` abren directamente el robot y línea exactos en el visualizador completo.
+- `GET /inbox` conserva siempre la bandeja de entrada clásica del motor Rust.
+- Sin `ROCKETDEBUG_STUDIO_URL`, `GET /` sirve directamente la bandeja clásica embebida sin requerir Node.js.
 
-Binarios listos: cada build de `main` deja un artifact `rocketdebug-windows` en la pestana
-Actions, y cada tag `v*` publica un Release con los dos ejecutables. Compilar desde fuente
-solo si vas a cambiar codigo.
+## Uso del motor Rust (`crates/`)
+
+Binarios listos: cada build de `main` deja un artifact `rocketdebug-windows` en la pestaña Actions, y cada tag `v*` publica un Release con `rocketdebug.exe` y `rocketdebug-mcp.exe`.
 
 ```bash
 cargo run -p rocketdebug-cli -- list
-cargo run -p rocketdebug-cli -- pack ML_06_Legacy --db "C:\rocketbot_bots\certificaciones\BBRE2\robot_run.db"
-cargo run -p rocketdebug-cli -- pack reporteMercadolibre --stats
+cargo run -p rocketdebug-cli -- pack main --db "studio/demo/robot.db"
+cargo run -p rocketdebug-cli -- pack main --db "studio/demo/robot.db" --stats
 ```
 
-La ejecucion la pide el agente por MCP con `run_robot`: pasa por un broker (una ejecucion a la vez),
-se niega si Studio esta abierto —el runner CLI delegaria sin ejecutar— y exige eventos del robot
-antes de dar la ejecucion por buena. `run_status` muestra quien corre y quien espera. Requiere
-`ROCKETBOT_EXE` apuntando a `rocketbot.exe` y **licencia de produccion**: con la licencia Studio
-Develop el CLI sale con 0 sin ejecutar y el broker lo reporta como fallo, no como exito. El timeout
-es 180 s por defecto (maximo 900).
-
-`rocketdebug pack` comprueba ademas si las rutas declaradas en variables y parametros existen en
-este equipo (`RUTA_MIGRADA`). Las raices donde busca una carpeta equivalente son la carpeta de la db
-y su padre; se pueden fijar con `ROCKETDEBUG_LOCAL_ROOTS` (varias, separadas por `;`).
+La ejecución desde el motor Rust pasa por `run_robot` (broker con cola FIFO, detección de Studio abierto y verificación de eventos en log; requiere `ROCKETBOT_EXE` y licencia de producción). `rocketdebug pack` además comprueba rutas locales (`RUTA_MIGRADA`) usando `ROCKETDEBUG_LOCAL_ROOTS`.
 
 ## Arquitectura
 
-```
+```text
 robot.db (N dbs) ──┐
-logs/*.log ────────┼──▶ motor ──┬──▶ render markdown (el context pack)
-catalogo comandos ─┘           ├──▶ daemon local (HTTP/WS)
-                               └──▶ fachada MCP (intenciones, no datos)
+logs/*.log ────────┼──▶ rocketdebug-core (Rust) ──┬──▶ context pack markdown (~2k tokens)
+catalogo / reglas ─┘                              ├──▶ rocketdebug-mcp (stdio / HTTP + redirección 302)
+                                                  └──▶ registro problems.db
+
+robot.db / *.db ───┐
+docs.rocketbot.com ┼──▶ studio/ (Node >=22.5) ────┬──▶ MCP server stdio (33 tools + 6 app-only + MCP App)
+módulos / catálogo ┘                              ├──▶ servidor web HTTP loopback (127.0.0.1:8766)
+                                                  └──▶ visualizador dual (MCP App + Navegador)
 ```
 
-Detalle en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-Esquema del context pack en [`docs/CONTEXT_PACK.md`](docs/CONTEXT_PACK.md).
-Auditoria de arquitectura y plan de sanitizacion en [`docs/AUDIT.md`](docs/AUDIT.md).
+- Arquitectura detallada: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Esquema del context pack: [`docs/CONTEXT_PACK.md`](docs/CONTEXT_PACK.md)
+- Hallazgos fase 0: [`docs/FINDINGS.md`](docs/FINDINGS.md)
+- Auditoría: [`docs/AUDIT.md`](docs/AUDIT.md)
 
-## Convenciones
+## Convenciones y calidad
 
-- Documentacion e issues en espanol. Codigo e identificadores en ingles.
-- Ramas `<tipo>/<slug-en-ingles>` y PRs de 400 lineas de codigo como maximo: ver
-  [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- El codigo no lleva comentarios (ni doc de API): las decisiones no obvias viven en
-  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), en el nombre, en el tipo o en un test.
-- Nada de dependencia de `C:\Rocketbot` en tests: los fixtures son sinteticos.
-  Los tests de integracion contra datos reales van marcados `#[ignore]`.
+- Documentación e issues en español. Código e identificadores en inglés.
+- Política de cero comentarios en código y configuración: las decisiones viven en `docs/ARCHITECTURE.md`, en los nombres y en los tests.
+- Ramas `<tipo>/<slug-en-ingles>`, commits firmados SSH en Conventional Commits y PRs enfocados: ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- Validación local completa (Rust + `studio/`):
+
+```powershell
+pwsh scripts/gate.ps1
+```
 
 ## Build en Windows sin Visual Studio
-
-Este equipo no tiene MSVC. El proyecto compila con el toolchain GNU y un GCC portatil
-(WinLibs) para las dependencias nativas:
 
 ```powershell
 rustup toolchain install stable-x86_64-pc-windows-gnu
 cargo +stable-x86_64-pc-windows-gnu build
 ```
 
-En CI (Linux) se usa el toolchain por defecto.
+## Estado medido del motor
 
-## Calidad y PRs
-
-Cada cambio sube como PR: el CI (fmt, clippy `-D warnings`, tests en Linux y en Windows,
-build release en Windows) y SonarCloud son la senal de calidad, no la revision local a ojo.
-Antes de subir, el gate local replica lo que exige CI:
-
-```powershell
-pwsh scripts/gate.ps1
-pwsh scripts/gate.ps1 -Quick
-pwsh scripts/gate.ps1 -Release
-```
-
-El ciclo completo (push, alta del PR si no existe y espera de comprobaciones) se
-automatiza con:
-
-```powershell
-pwsh scripts/pr.ps1 -BodyFile C:\tmp\pr.md
-pwsh scripts/pr.ps1 -Merge
-```
-
-## Roadmap
-
-- [x] #1 parser de `bots.data` e indice de versiones
-- [x] #2 seccion de errores con atribucion temporal al snapshot vivo
-- [x] #3 grafo de llamadas y contrato implicito de variables
-- [x] #4 motor de reglas con hallazgos accionables e higiene separados
-- [x] #5 render del context pack con contabilidad de tokens
-- [x] #8 redaccion de credenciales cifradas y valores sensibles
-- [x] #11 redaccion de rutas absolutas en el panel de variables
-- [x] #6 fachada MCP de lectura para el agente
-- [x] #12 workspace multi-db (el grafo ve todas las dbs)
-- [x] #13 aviso de hallazgos omitidos por el tope
-- [x] #16 enmascarado de rutas en los parametros de los comandos
-- [x] #19 transporte HTTP, ui.render, registro de problemas y bandeja de entrada
-
-## Plan 2 (2026-11)
-
-Orden acordado: el broker primero; las rutas migradas habilitan el ciclo real sobre BBRE2.
-
-- [ ] #25 exec: broker de ejecucion con cola, mutex y verificacion de eventos
-- [x] #26 analysis: regla RUTA_MIGRADA para rutas de otro dispositivo
-- [ ] #27 ciclo: cierre end-to-end con un robot real no trivial (BBRE2)
-- [x] #18 deuda conocida del motor y la fachada, cada punto cerrado con su test
-
-## Estado medido
-
-`rocketdebug pack` sobre datos reales: 70 hallazgos accionables en 39 instancias de robot (2,7 por
-robot afectado, todos verificables estructuralmente), 66 de higiene en seccion aparte, y packs de
-1,1-1,8k tokens para robots de 17-36 nodos.
+Fase 0 validada sobre 28 robots reales en 3 bases: contexto reducido de 102.052 a 16.326 tokens (ratio 6,3x; hasta 10x en robots de 32 nodos), 70 hallazgos accionables y 66 de higiene separados en cubos distintos.

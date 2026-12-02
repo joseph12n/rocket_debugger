@@ -2,27 +2,32 @@
 
 ## Que es y que no es
 
-Es el **motor de deteccion** y el **suministro de contexto** para depurar flujos de Rocketbot.
-No es un IDE ni un editor visual: nunca escribe `robot.db`. Todo cambio en un robot pasa por el
-agente; esta herramienta detecta, propone y muestra el diff.
+El proyecto une dos capas con responsabilidades claras y separadas:
+
+- **Motor de depuracion (`crates/`, Rust):** motor de deteccion y suministro de contexto en solo-lectura sobre `robot.db` (atribucion temporal de errores, context packs de ~2k tokens, redaccion, broker de ejecucion y registro `problems.db`). Nunca escribe `robot.db`.
+- **Studio MCP y visualizador (`studio/`, Node.js >= 22.5):** servidor MCP completo para inspeccionar y editar flujos con `rb_plan_patch` / `rb_apply_patch` (siempre con backup automatico previo y `confirm=true`), CLI `rb`, y el visualizador interactivo **Rocketbot Studio Inspector** que corre tanto como MCP App (`ui://rocketbot/app.html`) como en navegador web (`127.0.0.1:8766`).
 
 ## Capas
 
 ```
 robot.db (N dbs) ──┐
-logs/*.log ────────┤→ motor ──┬→ render markdown  ← lo que lee el agente
-catalogo comandos ─┘          ├→ daemon local (HTTP/WS)  ← lo que pinta la UI
-                              └→ fachada MCP  ← intenciones, no datos
+logs/*.log ────────┤→ rocketdebug-core ──┬→ render markdown  ← lo que lee el agente
+catalogo comandos ─┘                     ├→ daemon local (HTTP)  ← /inbox o 302 hacia Studio
+                                         └→ fachada MCP  ← intenciones, no datos
+
+robot.db / *.db ───┐
+modulos / catalogo ┤→ studio/ (Node) ────┬→ MCP stdio (39 tools + ui://rocketbot/app.html)
+docs.rocketbot.com ┘                     └→ HTTP loopback (127.0.0.1:8766) ← visualizador dual
 ```
 
-| Capa | Crate | Responsabilidad |
+| Capa | Paquete | Responsabilidad |
 |---|---|---|
 | Motor | `rocketdebug-core` | parseo, arbol, indice de versiones, grafo, reglas, atribucion, render |
 | CLI | `rocketdebug-cli` | inspeccion manual y debug del motor |
-| MCP | `rocketdebug-mcp` | fachada para el agente por stdio y HTTP (10 tools) |
-| Registro | `registry` (core) | memoria de firmas y fixes; **el unico sitio donde se escribe** |
+| MCP | `rocketdebug-mcp` | fachada para el agente por stdio y HTTP (10 tools) + redireccion a Studio |
+| Registro | `registry` (core) | memoria de firmas y fixes; unico sitio que escribe el motor Rust |
 | Vigilante | `rocketdebug-cli watch` | barrido periodico que alimenta el registro sin intervencion |
-| UI | `rocketdebug-mcp --http` | bandeja de entrada en el navegador (`/`, `/api/review`, `/api/pack`); Tauri solo la envolveria |
+| Studio MCP + UI | `studio/` | 33 tools de agente + 6 app-only, parches con backup, visualizador dual MCP App y Web |
 
 ## Decisiones y su motivo
 
@@ -213,13 +218,13 @@ da la hora del snapshot observado y dos pasadas son idempotentes (82 y 0 nuevas)
 | ruta | para quien | que es |
 |---|---|---|
 | `POST /mcp` | el agente | JSON-RPC (MCP) |
-| `GET /` | el humano | la pagina de bandeja de entrada, embebida en el binario |
+| `GET /` | el humano | bandeja embebida, o redireccion `302` a `ROCKETDEBUG_STUDIO_URL` si esta configurada |
+| `GET /inbox` | el humano | bandeja embebida siempre disponible aunque haya redireccion |
+| `GET /studio` | el humano | redireccion `302` a `ROCKETDEBUG_STUDIO_URL` conservando la query (`503` si no esta definida) |
 | `GET /api/review` | la pagina | la misma agregacion que `rocketdebug review`, en JSON |
 | `GET /api/pack?robot=…&db=…` | la pagina | el markdown de un robot |
 
-Decision: **una sola pagina HTML sin build**, embebida con `include_str!`. Ni framework, ni bundler, ni
-CDN: el binario es el producto y no puede depender de que alguien instale Node para ver la bandeja.
-Tauri queda como paso posterior y solo tendria que apuntar a esa misma pagina.
+Decision: la bandeja clasica sigue siendo **una sola pagina HTML sin build**, embebida con `include_str!` para que el binario Rust funcione de forma autonoma sin Node. Cuando el usuario levanta el visualizador completo (`studio/mcp/web.js` en `127.0.0.1:8766`) y define `ROCKETDEBUG_STUDIO_URL`, `rocketdebug-mcp` redirige `/` y `/studio` al visualizador dual conservando `?robot=...&db=...&line=...`. El visualizador en `studio/app/src/main.js` detecta automaticamente si corre como MCP App (`@modelcontextprotocol/ext-apps`) o directo en navegador web (`POST /api/tool`, limitado en `studio/mcp/web.js` a las 6 herramientas de lectura/previsualizacion `rb_app_*`).
 
 La agregacion vive en `rocketdebug_core::review` y la usan **el CLI y la API**, asi que no pueden dar
 numeros distintos. Medido: `review --workspace` y `/api/review` coinciden en 32 robots, 67 accionables,
