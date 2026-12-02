@@ -42,6 +42,11 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return parsed as T;
 }
 
+export async function initialDbPath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>('initial_db_path');
+}
+
 export async function discoverDatabases(): Promise<DiscoveredDb[]> {
   if (isTauriRuntime()) {
     return invoke<DiscoveredDb[]>('discover_databases');
@@ -240,5 +245,5 @@ export function saveTheme(theme: 'dark' | 'light'): void {
   } catch {
     void 0;
   }
-  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.dataset.theme = theme;
 }

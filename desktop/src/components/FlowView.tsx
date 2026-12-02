@@ -14,31 +14,30 @@ import {
 import type { DesktopNode, DesktopProject, DesktopRobot } from '../api/types';
 
 interface Props {
-  project: DesktopProject;
-  robot: DesktopRobot;
-  selectedNodeId: string | null;
-  selectedNodeRobot: string | null;
-  navBackRobot: string | null;
-  subrobotCache: Record<string, { loading: boolean; error: string | null; data: DesktopRobot | null }>;
-  expandedSubrobots: Record<string, boolean>;
-  onSelectNode: (node: DesktopNode, ownerRobot: string) => void;
-  onToggleSubrobot: (expandKey: string, subName: string) => void;
-  onExpandAllSubrobots: () => void;
-  onCollapseAllSubrobots: () => void;
-  onOpenSubrobot: (subName: string) => void;
-  onNavBack: () => void;
-  onOpenRobotPrompt: () => void;
+  readonly project: DesktopProject;
+  readonly robot: DesktopRobot;
+  readonly selectedNodeId: string | null;
+  readonly selectedNodeRobot: string | null;
+  readonly navBackRobot: string | null;
+  readonly subrobotCache: Record<string, { loading: boolean; error: string | null; data: DesktopRobot | null }>;
+  readonly expandedSubrobots: Record<string, boolean>;
+  readonly onSelectNode: (node: DesktopNode, ownerRobot: string) => void;
+  readonly onToggleSubrobot: (expandKey: string, subName: string) => void;
+  readonly onExpandAllSubrobots: () => void;
+  readonly onCollapseAllSubrobots: () => void;
+  readonly onOpenSubrobot: (subName: string) => void;
+  readonly onNavBack: () => void;
+  readonly onOpenRobotPrompt: () => void;
 }
 
-function cmdColor(cmd: string, group: string): string {
-  if (cmd === 'trycatch') return 'text-violet-400';
-  if (cmd === 'evaluateIf' || cmd === 'for' || cmd === 'evaluatewhile') return 'text-amber-400';
-  if (cmd === 'execRocketBotDB') return 'text-sky-400';
-  if (cmd === 'execScriptPython') return 'text-emerald-400';
-  if (cmd === 'module') return 'text-cyan-400';
-  if (group === 'web') return 'text-blue-400';
-  if (group === 'xlsx') return 'text-green-400';
-  return 'text-[var(--accent)]';
+function cmdColor(cmd: string): string {
+  if (cmd === 'trycatch' || cmd === 'evaluateIf' || cmd === 'for' || cmd === 'evaluatewhile') {
+    return 'text-[var(--syn-control)]';
+  }
+  if (cmd === 'execRocketBotDB' || cmd === 'module') {
+    return 'text-[var(--syn-sub)]';
+  }
+  return 'text-[var(--syn-cmd)]';
 }
 
 function filterTreeNodes(nodes: DesktopNode[], needle: string, onlyProblems: boolean): DesktopNode[] {
@@ -79,14 +78,9 @@ export function FlowView({
   const [onlyProblems, setOnlyProblems] = useState(false);
 
   const robotIndex = useMemo(() => {
-    const map = new Map<string, { name: string; nodes: number; live: number; actionable: number }>();
+    const map = new Map<string, { name: string; nodes: number }>();
     for (const r of project.robots) {
-      map.set(r.name.toLowerCase(), {
-        name: r.name,
-        nodes: r.node_count,
-        live: r.live_errors,
-        actionable: r.actionable
-      });
+      map.set(r.name.toLowerCase(), { name: r.name, nodes: r.node_count });
     }
     return map;
   }, [project.robots]);
@@ -103,22 +97,22 @@ export function FlowView({
     const lower = subName.toLowerCase();
     if (visited.has(lower)) {
       return (
-        <div className="ml-6 my-1 px-3 py-2 rounded-md border-l-2 border-[var(--warn)] bg-[var(--bg-app)] text-xs text-[var(--text-muted)]">
-          Llamada recursiva a {subName} (omitida para evitar ciclo).
+        <div className="ml-6 my-1.5 px-3 py-2 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs text-[var(--text-secondary)]">
+          Llamada recursiva a <span className="font-mono-code text-[var(--text-primary)]">{subName}</span> omitida para evitar ciclo.
         </div>
       );
     }
     const entry = subrobotCache[lower];
     if (!entry || entry.loading) {
       return (
-        <div className="ml-6 my-1 px-3 py-2 rounded-md border-l-2 border-[var(--accent)] bg-[var(--bg-app)] text-xs text-[var(--text-muted)]">
+        <div className="ml-6 my-1.5 px-3 py-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-xs text-[var(--text-muted)]">
           Cargando subrobot {subName}...
         </div>
       );
     }
     if (entry.error || !entry.data) {
       return (
-        <div className="ml-6 my-1 px-3 py-2 rounded-md border-l-2 border-[var(--danger)] bg-[var(--danger-soft)] text-xs text-[var(--danger)]">
+        <div className="ml-6 my-1.5 px-3 py-2 rounded border border-[var(--danger)]/40 bg-[var(--danger-soft)] text-xs text-[var(--danger)]">
           {entry.error || 'No se pudo cargar el subrobot.'}
         </div>
       );
@@ -129,42 +123,42 @@ export function FlowView({
     const subNodes = filterTreeNodes(sub.tree, needle, onlyProblems);
 
     return (
-      <div className="ml-6 my-1.5 pl-3 pr-2 py-2 rounded-r-lg border-l-2 border-[var(--accent)] bg-[var(--bg-app)]/70">
-        <div className="flex items-center gap-2 pb-1.5 mb-1.5 border-b border-[var(--border-subtle)] text-xs">
-          <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-semibold">
-            subrobot
-          </span>
-          <span className="font-semibold text-[var(--text-primary)]">{sub.name}</span>
+      <div className="ml-6 my-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] overflow-hidden">
+        <div className="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs">
+          <GitBranch className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          <span className="font-mono-code font-semibold text-[var(--text-primary)]">{sub.name}</span>
           <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
             {sub.stats.commands} nodos · {sub.stats.vars} vars
           </span>
           {sub.stats.live_errors > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-[var(--danger-soft)] text-[var(--danger)] text-[10px] font-semibold">
-              {sub.stats.live_errors} vivos
+            <span className="font-mono-code text-[11px] text-[var(--danger)] font-medium">
+              · {sub.stats.live_errors} vivos
             </span>
           )}
           <div className="flex-1" />
           <button
             type="button"
             onClick={() => onOpenSubrobot(sub.name)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="btn-press inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <ExternalLink className="w-3 h-3" />
-            Abrir
+            <span>Abrir</span>
           </button>
           <button
             type="button"
             onClick={() => onToggleSubrobot(expandKey, sub.name)}
-            className="px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
+            className="btn-press px-2 py-0.5 rounded text-[11px] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
           >
             Ocultar
           </button>
         </div>
-        {subNodes.length > 0 ? (
-          renderNodes(subNodes, sub.name, nextVisited, false)
-        ) : (
-          <div className="text-xs text-[var(--text-muted)] py-1">Sin nodos coincidentes.</div>
-        )}
+        <div className="px-2 py-1.5">
+          {subNodes.length > 0 ? (
+            renderNodes(subNodes, sub.name, nextVisited, false)
+          ) : (
+            <div className="text-xs text-[var(--text-muted)] px-2 py-1">Sin nodos coincidentes.</div>
+          )}
+        </div>
       </div>
     );
   }
@@ -176,7 +170,7 @@ export function FlowView({
     isRoot: boolean
   ) {
     return (
-      <div className={isRoot ? '' : 'ml-4 pl-2.5 border-l border-[var(--border-subtle)]'}>
+      <div className={isRoot ? '' : 'ml-5 pl-3 border-l border-[var(--border-subtle)]'}>
         {nodes.map((n) => {
           const isSelected = selectedNodeId === n.id && selectedNodeRobot === ownerRobot;
           const label =
@@ -187,23 +181,23 @@ export function FlowView({
 
           let rowTone = 'hover:bg-[var(--bg-hover)]';
           if (isSelected) {
-            rowTone = 'bg-[var(--bg-selected)] ring-1 ring-inset ring-[var(--accent)]/60';
+            rowTone = 'bg-[var(--bg-selected)] ring-1 ring-inset ring-[var(--accent)]/40';
           } else if (n.has_live_error) {
-            rowTone = 'bg-[var(--danger-soft)]/50 hover:bg-[var(--danger-soft)]';
+            rowTone = 'bg-[var(--danger-soft)]/60 hover:bg-[var(--danger-soft)]';
           }
 
           return (
             <div key={`${ownerRobot}-${n.id}-${n.line}`}>
               <div
-                className={`group flex items-center gap-2 px-2 py-1 rounded-md transition-colors my-0.5 ${rowTone}`}
+                className={`group flex items-center gap-2 px-2 py-1 rounded transition-colors my-px ${rowTone}`}
               >
                 <button
                   type="button"
                   onClick={() => onSelectNode(n, ownerRobot)}
-                  className="flex items-center gap-2 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
+                  className="flex items-center gap-2.5 flex-1 min-w-0 py-0.5 text-left cursor-pointer"
                 >
-                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] min-w-[36px] shrink-0">
-                    [{n.line}]
+                  <span className="font-mono-code text-[11px] text-[var(--text-muted)] w-[42px] text-right shrink-0">
+                    {n.line}
                   </span>
 
                   {n.has_live_error && (
@@ -212,11 +206,11 @@ export function FlowView({
                     </span>
                   )}
 
-                  <span className={`font-mono-code text-xs font-semibold shrink-0 ${cmdColor(n.cmd, n.group)}`}>
+                  <span className={`font-mono-code text-xs font-medium shrink-0 ${cmdColor(n.cmd)}`}>
                     {label}
                   </span>
 
-                  <span className="text-xs text-[var(--text-primary)] truncate flex-1">
+                  <span className="text-xs text-[var(--text-secondary)] truncate flex-1">
                     {n.desc || n.params}
                   </span>
                 </button>
@@ -226,20 +220,20 @@ export function FlowView({
                     <button
                       type="button"
                       onClick={() => onToggleSubrobot(expandKey, subMeta.name)}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 cursor-pointer"
+                      className="btn-press inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
                     >
                       {isExpanded ? (
                         <ChevronDown className="w-3 h-3" />
                       ) : (
                         <ChevronRight className="w-3 h-3" />
                       )}
-                      {isExpanded ? 'Ocultar' : `Desplegar (${subMeta.nodes})`}
+                      <span>{isExpanded ? 'Ocultar' : `Desplegar (${subMeta.nodes})`}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenSubrobot(subMeta.name)}
                       title={`Abrir ${subMeta.name}`}
-                      className="p-1 rounded border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="btn-press p-1 rounded border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <ExternalLink className="w-3 h-3" />
                     </button>
@@ -247,7 +241,7 @@ export function FlowView({
                 )}
 
                 {n.subrobot && !subMeta && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
+                  <span className="px-1.5 py-0.5 rounded text-[11px] font-mono-code bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
                     falta: {n.subrobot}
                   </span>
                 )}
@@ -255,26 +249,28 @@ export function FlowView({
                 {n.finding_rules.length > 0 && (
                   <span
                     title={n.finding_rules.join(', ')}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--warn-soft)] text-[var(--warn)] shrink-0"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono-code bg-[var(--warn-soft)] text-[var(--warn)] shrink-0"
                   >
-                    <AlertTriangle className="w-2.5 h-2.5" />
-                    {n.finding_rules.length}
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>{n.finding_rules.length}</span>
                   </span>
                 )}
 
                 {n.flags.stop_onerror && (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono-code bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
+                  <span className="px-1.5 py-0.5 rounded text-[11px] font-mono-code bg-[var(--danger-soft)] text-[var(--danger)] shrink-0">
                     stop
                   </span>
                 )}
               </div>
 
-              {n.subrobot && isExpanded && renderSubrobotInline(expandKey, n.subrobot, visited)}
+              {n.subrobot && subMeta && isExpanded && renderSubrobotInline(expandKey, subMeta.name, visited)}
+
               {n.children.length > 0 && renderNodes(n.children, ownerRobot, visited, false)}
+
               {n.else_branch.length > 0 && (
-                <div className="mt-0.5">
-                  <div className="ml-5 text-[10px] font-mono-code font-bold uppercase tracking-wider text-[var(--warn)] py-0.5">
-                    {n.cmd === 'trycatch' ? 'CATCH' : 'ELSE'} [{n.line}]
+                <div className="ml-5 pl-3 border-l border-[var(--border-subtle)]">
+                  <div className="text-[11px] font-mono-code font-medium text-[var(--syn-control)] py-0.5 px-2">
+                    {n.cmd === 'trycatch' ? `catch (${n.line})` : `else (${n.line})`}
                   </div>
                   {renderNodes(n.else_branch, ownerRobot, visited, false)}
                 </div>
@@ -288,102 +284,100 @@ export function FlowView({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {navBackRobot && (
-            <button
-              type="button"
-              onClick={onNavBack}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-primary)] cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Volver a {navBackRobot}
-            </button>
-          )}
-
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filtrar lineas, comandos, subrobots o reglas..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-
+      <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-wrap items-center gap-2">
+        {navBackRobot && (
           <button
             type="button"
-            onClick={() => setOnlyProblems((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-              onlyProblems
-                ? 'bg-[var(--warn-soft)] border-[var(--warn)] text-[var(--warn)]'
-                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            onClick={onNavBack}
+            className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-primary)] cursor-pointer"
           >
-            <Filter className="w-3.5 h-3.5" />
-            Solo problemas
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{navBackRobot}</span>
           </button>
+        )}
 
-          {robot.subrobots.length > 0 && (
-            <button
-              type="button"
-              onClick={hasExpanded ? onCollapseAllSubrobots : onExpandAllSubrobots}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              {hasExpanded ? 'Colapsar subrobots' : 'Desplegar subrobots'}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenRobotPrompt}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--accent)] text-white hover:brightness-110 cursor-pointer"
-          >
-            <FileCode2 className="w-3.5 h-3.5" />
-            Prompt Lint (.md)
-          </button>
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filtrar lineas, comandos, subrobots o reglas..."
+            className="w-full pl-8 pr-3 py-1 text-xs rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+          />
         </div>
 
+        <button
+          type="button"
+          onClick={() => setOnlyProblems((v) => !v)}
+          className={`btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border cursor-pointer ${
+            onlyProblems
+              ? 'bg-[var(--warn-soft)] border-[var(--warn)] text-[var(--warn)] font-medium'
+              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Filter className="w-3.5 h-3.5" />
+          <span>Solo problemas</span>
+        </button>
+
         {robot.subrobots.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-[var(--text-muted)]">Subrobots:</span>
-            {robot.subrobots.map((name) => {
-              const meta = robotIndex.get(name.toLowerCase());
-              if (!meta) {
-                return (
-                  <span
-                    key={name}
-                    className="px-2 py-0.5 rounded-full bg-[var(--danger-soft)] text-[var(--danger)] font-medium"
-                  >
-                    {name} (no existe)
-                  </span>
-                );
-              }
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => onOpenSubrobot(meta.name)}
-                  className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-110 font-medium cursor-pointer"
-                >
-                  {meta.name} · {meta.nodes}
-                </button>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={hasExpanded ? onCollapseAllSubrobots : onExpandAllSubrobots}
+            className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>{hasExpanded ? 'Colapsar subrobots' : `Desplegar subrobots (${robot.subrobots.length})`}</span>
+          </button>
         )}
+
+        <button
+          type="button"
+          onClick={onOpenRobotPrompt}
+          className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium bg-[var(--accent-solid)] text-white hover:brightness-110 cursor-pointer"
+        >
+          <FileCode2 className="w-3.5 h-3.5" />
+          <span>Prompt (.md)</span>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      {robot.subrobots.length > 0 && (
+        <div className="px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-app)] flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-[var(--text-muted)]">Subrobots:</span>
+          {robot.subrobots.map((subName) => {
+            const meta = robotIndex.get(subName.toLowerCase());
+            if (!meta) {
+              return (
+                <span
+                  key={subName}
+                  className="px-1.5 py-0.5 rounded font-mono-code text-[11px] bg-[var(--danger-soft)] text-[var(--danger)]"
+                >
+                  {subName} (no existe)
+                </span>
+              );
+            }
+            return (
+              <button
+                key={subName}
+                type="button"
+                onClick={() => onOpenSubrobot(meta.name)}
+                className="btn-press px-1.5 py-0.5 rounded font-mono-code text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                {meta.name} · {meta.nodes}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto px-3 py-2.5">
         {filteredTree.length > 0 ? (
           renderNodes(filteredTree, robot.name, new Set([robot.name.toLowerCase()]), true)
         ) : (
-          <div className="h-40 flex items-center justify-center text-xs text-[var(--text-muted)]">
+          <div className="py-12 text-center text-xs text-[var(--text-muted)]">
             {onlyProblems
-              ? 'Este robot no tiene nodos marcados con errores vivos ni hallazgos de lint.'
-              : 'Sin comandos coincidentes.'}
+              ? 'Este robot no tiene nodos con errores vivos ni hallazgos de lint.'
+              : 'Sin comandos que coincidan con el filtro.'}
           </div>
         )}
       </div>

@@ -17,6 +17,7 @@ import {
 import {
   buildPrompt,
   discoverDatabases,
+  initialDbPath,
   isTauriRuntime,
   listenDatabaseChanged,
   loadProject,
@@ -91,6 +92,12 @@ function findNodeByLine(nodes: DesktopNode[], line: string): DesktopNode | null 
   return null;
 }
 
+function tabBadgeClass(tone: 'danger' | 'warn' | 'neutral'): string {
+  if (tone === 'danger') return 'text-[var(--danger)]';
+  if (tone === 'warn') return 'text-[var(--warn)]';
+  return 'text-[var(--text-muted)]';
+}
+
 export function App() {
   const isTauri = useMemo(() => isTauriRuntime(), []);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
@@ -123,8 +130,8 @@ export function App() {
   const [mcpStatus, setMcpStatus] = useState<McpStatus>({ running: false, url: null });
   const [toast, setToast] = useState<string | null>(null);
 
-  const [leftWidth, setLeftWidth] = useState(256);
-  const [rightWidth, setRightWidth] = useState(370);
+  const [leftWidth, setLeftWidth] = useState(248);
+  const [rightWidth, setRightWidth] = useState(364);
   const dragSideRef = useRef<'left' | 'right' | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const pendingJumpLineRef = useRef<string | null>(null);
@@ -142,15 +149,6 @@ export function App() {
   useEffect(() => {
     saveTheme(theme);
   }, [theme]);
-
-  useEffect(() => {
-    discoverDatabases()
-      .then((list) => setDiscovered(list))
-      .catch(() => setDiscovered([]));
-    mcpServerStatus()
-      .then((status) => setMcpStatus(status))
-      .catch(() => void 0);
-  }, []);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -172,11 +170,9 @@ export function App() {
     function onMouseMove(e: MouseEvent) {
       if (!dragSideRef.current) return;
       if (dragSideRef.current === 'left') {
-        const clamped = Math.max(200, Math.min(420, e.clientX));
-        setLeftWidth(clamped);
+        setLeftWidth(Math.max(200, Math.min(400, e.clientX)));
       } else if (dragSideRef.current === 'right') {
-        const clamped = Math.max(280, Math.min(580, window.innerWidth - e.clientX));
-        setRightWidth(clamped);
+        setRightWidth(Math.max(280, Math.min(560, window.innerWidth - e.clientX)));
       }
     }
     function onMouseUp() {
@@ -227,7 +223,7 @@ export function App() {
       setLoadingProject(true);
       setErrorBanner(null);
       try {
-        const logsToUse = customLogsDir !== undefined ? customLogsDir : logsDirOverride;
+        const logsToUse = customLogsDir === undefined ? logsDirOverride : customLogsDir;
         const proj = await loadProject(dbPath, logsToUse);
         setProject(proj);
         setRecents(
@@ -273,6 +269,22 @@ export function App() {
   );
 
   useEffect(() => {
+    discoverDatabases()
+      .then((list) => setDiscovered(list))
+      .catch(() => setDiscovered([]));
+    mcpServerStatus()
+      .then((status) => setMcpStatus(status))
+      .catch(() => void 0);
+    initialDbPath()
+      .then((path) => {
+        if (path) {
+          void openDatabase(path, null, null);
+        }
+      })
+      .catch(() => void 0);
+  }, [openDatabase]);
+
+  useEffect(() => {
     if (!project) return;
     let active = true;
     let unlisten: (() => void) | null = null;
@@ -280,7 +292,7 @@ export function App() {
       if (!active) return;
       void openDatabase(project.db_path, logsDirOverride, selectedRobotName)
         .then(() => {
-          showToast('Base de datos actualizada automaticamente');
+          showToast('Base de datos actualizada automáticamente');
         })
         .catch(() => void 0);
     })
@@ -307,7 +319,7 @@ export function App() {
       setExpandedSubrobots({});
       setSelectedNode(null);
       setSelectedNodeRobot(null);
-      fetchRobotData(project.db_path, name, null, logsDirOverride);
+      void fetchRobotData(project.db_path, name, null, logsDirOverride);
     },
     [project, selectedRobotName, fetchRobotData, logsDirOverride]
   );
@@ -319,7 +331,7 @@ export function App() {
       setExpandedSubrobots({});
       setSelectedNode(null);
       setSelectedNodeRobot(null);
-      fetchRobotData(project.db_path, selectedRobotName, snapId, logsDirOverride);
+      void fetchRobotData(project.db_path, selectedRobotName, snapId, logsDirOverride);
     },
     [project, selectedRobotName, fetchRobotData, logsDirOverride]
   );
@@ -362,7 +374,7 @@ export function App() {
           delete next[expandKey];
         } else {
           next[expandKey] = true;
-          ensureSubrobotLoaded(subName);
+          void ensureSubrobotLoaded(subName);
         }
         return next;
       });
@@ -376,7 +388,7 @@ export function App() {
     const next: Record<string, boolean> = {};
     for (const ref of refs) {
       next[ref.key] = true;
-      ensureSubrobotLoaded(ref.subName);
+      void ensureSubrobotLoaded(ref.subName);
     }
     setExpandedSubrobots(next);
   }, [robot, ensureSubrobotLoaded]);
@@ -387,12 +399,13 @@ export function App() {
 
   const handleNavBack = useCallback(() => {
     if (!project || navHistory.length === 0) return;
-    const prevRobot = navHistory[navHistory.length - 1];
+    const prevRobot = navHistory.at(-1);
+    if (!prevRobot) return;
     setNavHistory((prev) => prev.slice(0, -1));
     setSelectedRobotName(prevRobot);
     setSelectedSnapshot(null);
     setExpandedSubrobots({});
-    fetchRobotData(project.db_path, prevRobot, null, logsDirOverride);
+    void fetchRobotData(project.db_path, prevRobot, null, logsDirOverride);
   }, [project, navHistory, fetchRobotData, logsDirOverride]);
 
   const runPromptJob = useCallback(
@@ -436,7 +449,7 @@ export function App() {
       const target = scopeRobot || selectedRobotName || undefined;
       const title = target ? `Prompt: ${target}` : `Prompt: ${project.db_label}`;
       const filename = target ? `prompt_${target}.md` : `prompt_proyecto.md`;
-      runPromptJob(
+      void runPromptJob(
         {
           title,
           filename,
@@ -452,7 +465,7 @@ export function App() {
     (ruleId: string, scopeRobot?: string) => {
       const title = scopeRobot ? `Prompt: ${ruleId} (${scopeRobot})` : `Prompt: ${ruleId}`;
       const filename = `prompt_${ruleId.toLowerCase()}.md`;
-      runPromptJob(
+      void runPromptJob(
         {
           title,
           filename,
@@ -466,7 +479,7 @@ export function App() {
 
   const handleOpenNodePrompt = useCallback(
     (node: DesktopNode, ownerRobot: string) => {
-      runPromptJob(
+      void runPromptJob(
         {
           title: `Prompt: ${ownerRobot} [L${node.line}]`,
           filename: `prompt_${ownerRobot}_L${node.line}.md`,
@@ -506,7 +519,7 @@ export function App() {
     setLogsDirOverride(null);
     if (project) {
       await openDatabase(project.db_path, null, selectedRobotName);
-      showToast('Logs restaurados a autodeteccion');
+      showToast('Logs restaurados a autodetección');
     }
   }, [project, selectedRobotName, openDatabase, showToast]);
 
@@ -572,9 +585,74 @@ export function App() {
     }
   };
 
+  const renderCenterContent = () => {
+    if (!project) return null;
+    if (activeTab === 'lint') {
+      return (
+        <LintView
+          project={project}
+          selectedRobot={selectedRobotName}
+          selectedRuleId={selectedRuleId}
+          onSelectRule={(ruleId) => setSelectedRuleId(ruleId)}
+          onJumpToFlow={handleJumpToFlow}
+          onGenerateRulePrompt={handleOpenRulePrompt}
+          onGenerateScopePrompt={(scopeRobot) => handleOpenRobotPrompt(scopeRobot)}
+        />
+      );
+    }
+    if (!robot) {
+      return (
+        <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
+          {loadingRobot ? 'Cargando robot...' : 'Selecciona un robot en el panel izquierdo.'}
+        </div>
+      );
+    }
+    if (activeTab === 'flow') {
+      return (
+        <FlowView
+          project={project}
+          robot={robot}
+          selectedNodeId={selectedNode?.id ?? null}
+          selectedNodeRobot={selectedNodeRobot}
+          navBackRobot={navHistory.at(-1) ?? null}
+          subrobotCache={subrobotCache}
+          expandedSubrobots={expandedSubrobots}
+          onSelectNode={(node, owner) => {
+            setSelectedNode(node);
+            setSelectedNodeRobot(owner);
+            setPromptState(null);
+            setPromptJob(null);
+          }}
+          onToggleSubrobot={handleToggleSubrobot}
+          onExpandAllSubrobots={handleExpandAllSubrobots}
+          onCollapseAllSubrobots={handleCollapseAllSubrobots}
+          onOpenSubrobot={(subName) => handleSelectRobot(subName, true)}
+          onNavBack={handleNavBack}
+          onOpenRobotPrompt={() => handleOpenRobotPrompt(robot.name)}
+        />
+      );
+    }
+    if (activeTab === 'errors') {
+      return (
+        <ErrorsView
+          robot={robot}
+          logsDir={logsDirOverride || project.logs_dir}
+          onPickLogsDir={() => {
+            void handlePickLogsDir();
+          }}
+          onJumpToLine={(line) => handleJumpToFlow(robot.name, line)}
+        />
+      );
+    }
+    if (activeTab === 'vars') {
+      return <VarsView robot={robot} />;
+    }
+    return <DiffView dbPath={project.db_path} robot={robot} />;
+  };
+
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]">
-      <header className="h-11 shrink-0 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 select-none">
+      <header className="h-10 shrink-0 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 select-none">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -585,16 +663,16 @@ export function App() {
               setPromptState(null);
               setPromptJob(null);
             }}
-            className="inline-flex items-center gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+            className="btn-press inline-flex items-center gap-2 px-1.5 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
             title="Volver al inicio"
           >
-            <Bug className="w-4 h-4 text-[var(--accent)]" />
+            <Bug className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span className="text-xs font-semibold tracking-tight">rocket_debugger</span>
           </button>
 
           {project && (
             <>
-              <span className="text-[var(--text-muted)] text-xs">/</span>
+              <span className="text-[var(--border-strong)] text-xs">/</span>
               <span
                 className="text-xs font-mono-code text-[var(--text-secondary)] truncate max-w-[260px]"
                 title={project.db_path}
@@ -603,24 +681,28 @@ export function App() {
               </span>
               <button
                 type="button"
-                onClick={() => openDatabase(project.db_path, logsDirOverride, selectedRobotName)}
+                onClick={() => {
+                  void openDatabase(project.db_path, logsDirOverride, selectedRobotName);
+                }}
                 title="Recargar base de datos"
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="btn-press p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingProject || loadingRobot ? 'animate-spin' : ''}`} />
               </button>
               <button
                 type="button"
-                onClick={handlePickLogsDir}
+                onClick={() => {
+                  void handlePickLogsDir();
+                }}
                 title={project.logs_dir ? `Logs: ${project.logs_dir}` : 'Seleccionar carpeta de logs'}
-                className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border cursor-pointer ${
+                className={`btn-press hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono-code border cursor-pointer ${
                   project.logs_dir
                     ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                     : 'border-[var(--warn)]/40 bg-[var(--warn-soft)] text-[var(--warn)]'
                 }`}
               >
                 <FolderSearch className="w-3 h-3" />
-                <span>{project.logs_dir ? 'Logs OK' : 'Sin logs'}</span>
+                <span>{project.logs_dir ? 'logs ok' : 'sin logs'}</span>
               </button>
             </>
           )}
@@ -632,10 +714,10 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] text-xs text-[var(--text-secondary)] cursor-pointer whitespace-nowrap shrink-0"
+                className="btn-press inline-flex items-center gap-2 px-2.5 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--border-strong)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Ir a...</span>
+                <span className="hidden sm:inline">Buscar</span>
                 <kbd className="font-mono-code text-[10px] px-1 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
                   Ctrl+K
                 </kbd>
@@ -643,7 +725,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => handleOpenRobotPrompt(selectedRobotName || undefined)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:brightness-110 cursor-pointer"
+                className="btn-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--accent-solid)] text-white text-xs font-medium hover:brightness-110 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <FileCode2 className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Prompt (.md)</span>
@@ -655,7 +737,7 @@ export function App() {
             type="button"
             onClick={toggleTheme}
             title="Cambiar tema"
-            className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
+            className="btn-press p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
@@ -664,7 +746,7 @@ export function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             title="Ajustes"
-            className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
+            className="btn-press p-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
@@ -677,7 +759,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
-            className="px-2 py-0.5 rounded bg-[var(--bg-panel)] text-[var(--text-primary)] cursor-pointer shrink-0"
+            className="btn-press px-2 py-0.5 rounded border border-[var(--danger)]/30 bg-[var(--bg-panel)] text-[var(--text-primary)] cursor-pointer shrink-0"
           >
             Cerrar
           </button>
@@ -691,8 +773,12 @@ export function App() {
               recents={recents}
               discovered={discovered}
               isTauri={isTauri}
-              onPickFile={handlePickDb}
-              onOpenPath={(p) => openDatabase(p, null, null)}
+              onPickFile={() => {
+                void handlePickDb();
+              }}
+              onOpenPath={(p) => {
+                void openDatabase(p, null, null);
+              }}
               onRemoveRecent={handleRemoveRecent}
             />
           </div>
@@ -703,18 +789,20 @@ export function App() {
                 project={project}
                 selectedRobot={selectedRobotName}
                 onSelectRobot={(name) => handleSelectRobot(name, false)}
-                onPickDb={handlePickDb}
+                onPickDb={() => {
+                  void handlePickDb();
+                }}
               />
             </div>
 
             <div
               onMouseDown={() => startDrag('left')}
-              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]/60 transition-colors"
+              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]/50 transition-colors"
             />
 
             <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-              <div className="h-10 shrink-0 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1 overflow-x-auto">
+              <div className="h-9 shrink-0 px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] flex items-center justify-between gap-2">
+                <div className="flex items-stretch h-full gap-1 overflow-x-auto">
                   {(
                     [
                       { id: 'flow', label: 'Flujo', icon: GitBranch, badge: 0, tone: 'neutral' },
@@ -755,24 +843,16 @@ export function App() {
                         key={t.id}
                         type="button"
                         onClick={() => setActiveTab(t.id)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer shrink-0 transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 text-xs border-b-2 cursor-pointer shrink-0 transition-colors ${
                           active
-                            ? 'bg-[var(--bg-selected)] text-[var(--text-primary)]'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                            ? 'border-[var(--accent)] text-[var(--text-primary)] font-medium'
+                            : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
                         <span>{t.label}</span>
                         {t.badge > 0 && (
-                          <span
-                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-semibold ${
-                              t.tone === 'danger'
-                                ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                                : t.tone === 'warn'
-                                ? 'bg-[var(--warn-soft)] text-[var(--warn)]'
-                                : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
-                            }`}
-                          >
+                          <span className={`font-mono-code text-[11px] ${tabBadgeClass(t.tone)}`}>
                             {t.badge}
                           </span>
                         )}
@@ -789,7 +869,7 @@ export function App() {
                     <select
                       value={selectedSnapshot ?? robot.snapshot_id}
                       onChange={(e) => handleSelectSnapshot(Number(e.target.value))}
-                      className="text-xs font-mono-code px-2 py-1 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                      className="text-xs font-mono-code px-2 py-0.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                     >
                       {robot.versions.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -802,60 +882,13 @@ export function App() {
               </div>
 
               <div className="flex-1 min-h-0 overflow-hidden">
-                {activeTab === 'lint' ? (
-                  <LintView
-                    project={project}
-                    selectedRobot={selectedRobotName}
-                    selectedRuleId={selectedRuleId}
-                    onSelectRule={(ruleId) => setSelectedRuleId(ruleId)}
-                    onJumpToFlow={handleJumpToFlow}
-                    onGenerateRulePrompt={handleOpenRulePrompt}
-                    onGenerateScopePrompt={(scopeRobot) => handleOpenRobotPrompt(scopeRobot)}
-                  />
-                ) : !robot ? (
-                  <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
-                    {loadingRobot ? 'Cargando robot...' : 'Selecciona un robot en el panel izquierdo.'}
-                  </div>
-                ) : activeTab === 'flow' ? (
-                  <FlowView
-                    project={project}
-                    robot={robot}
-                    selectedNodeId={selectedNode?.id ?? null}
-                    selectedNodeRobot={selectedNodeRobot}
-                    navBackRobot={navHistory[navHistory.length - 1] ?? null}
-                    subrobotCache={subrobotCache}
-                    expandedSubrobots={expandedSubrobots}
-                    onSelectNode={(node, owner) => {
-                      setSelectedNode(node);
-                      setSelectedNodeRobot(owner);
-                      setPromptState(null);
-                      setPromptJob(null);
-                    }}
-                    onToggleSubrobot={handleToggleSubrobot}
-                    onExpandAllSubrobots={handleExpandAllSubrobots}
-                    onCollapseAllSubrobots={handleCollapseAllSubrobots}
-                    onOpenSubrobot={(subName) => handleSelectRobot(subName, true)}
-                    onNavBack={handleNavBack}
-                    onOpenRobotPrompt={() => handleOpenRobotPrompt(robot.name)}
-                  />
-                ) : activeTab === 'errors' ? (
-                  <ErrorsView
-                    robot={robot}
-                    logsDir={logsDirOverride || project.logs_dir}
-                    onPickLogsDir={handlePickLogsDir}
-                    onJumpToLine={(line) => handleJumpToFlow(robot.name, line)}
-                  />
-                ) : activeTab === 'vars' ? (
-                  <VarsView robot={robot} />
-                ) : (
-                  <DiffView dbPath={project.db_path} robot={robot} />
-                )}
+                {renderCenterContent()}
               </div>
             </section>
 
             <div
               onMouseDown={() => startDrag('right')}
-              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]/60 transition-colors"
+              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]/50 transition-colors"
             />
 
             <div style={{ width: rightWidth }} className="shrink-0 h-full min-w-[280px]">
@@ -869,14 +902,18 @@ export function App() {
                 }
                 onPromptTogglePack={(include) => {
                   if (promptJob) {
-                    runPromptJob(promptJob, include);
+                    void runPromptJob(promptJob, include);
                   }
                 }}
                 onPromptReset={() =>
                   setPromptState((prev) => (prev ? { ...prev, text: prev.defaultText } : null))
                 }
-                onPromptCopy={handlePromptCopy}
-                onPromptSave={handlePromptSave}
+                onPromptCopy={() => {
+                  void handlePromptCopy();
+                }}
+                onPromptSave={() => {
+                  void handlePromptSave();
+                }}
                 onPromptClose={() => {
                   setPromptState(null);
                   setPromptJob(null);
@@ -920,13 +957,19 @@ export function App() {
         isTauri={isTauri}
         onClose={() => setSettingsOpen(false)}
         onToggleTheme={toggleTheme}
-        onPickLogsDir={handlePickLogsDir}
-        onClearLogsDir={handleClearLogsDir}
-        onToggleMcp={handleToggleMcp}
+        onPickLogsDir={() => {
+          void handlePickLogsDir();
+        }}
+        onClearLogsDir={() => {
+          void handleClearLogsDir();
+        }}
+        onToggleMcp={(enable) => {
+          void handleToggleMcp(enable);
+        }}
       />
 
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] shadow-xl">
+        <div className="toast-surface fixed bottom-4 right-4 z-50 px-3.5 py-2 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)]">
           {toast}
         </div>
       )}
