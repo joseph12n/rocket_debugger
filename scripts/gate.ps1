@@ -40,6 +40,19 @@ try {
     Invoke-Step 'clippy' @('clippy', '--all-targets', '--', '-D', 'warnings')
     if (-not $Quick) { Invoke-Step 'tests' @('test', '--all') }
     if ($Release) { Invoke-Step 'build release' @('build', '--release', '--all') }
+    if (-not $Quick -and (Test-Path 'studio\node_modules') -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Write-Host '==> studio tests' -ForegroundColor Cyan
+        Push-Location 'studio'
+        try {
+            & npm test
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "FALLO: studio tests (exit $LASTEXITCODE)" -ForegroundColor Red
+                exit $LASTEXITCODE
+            }
+        } finally {
+            Pop-Location
+        }
+    }
 } finally {
     Pop-Location
 }

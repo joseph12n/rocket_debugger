@@ -29,6 +29,24 @@ jobs:
       - name: tests
         run: cargo test --all
 
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: dependencias
+        run: npm ci
+
+      - name: build y pruebas
+        run: npm test
+
   build-windows:
     runs-on: windows-latest
     steps:
