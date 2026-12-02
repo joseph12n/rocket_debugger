@@ -1049,6 +1049,7 @@ mod tests {
             registry: None,
             workspace: None,
             exec: None,
+            studio_url: None,
         };
         assert_eq!(
             resolve_db(Some(r"C:\otra\robot.db".to_string()), &settings),

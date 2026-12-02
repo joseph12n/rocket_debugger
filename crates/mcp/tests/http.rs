@@ -254,6 +254,7 @@ fn una_tool_por_http_usa_el_entorno_del_servidor() {
         registry: None,
         workspace: None,
         exec: None,
+        studio_url: None,
     });
 
     let line = call_request(3, "list_robots", json!({}));
@@ -356,4 +357,45 @@ fn api_review_solo_atiende_get() {
     let (_tmp, port) = start_ui("uimetodo");
     let response = exchange(port, &[POST_REVIEW]);
     assert_eq!(response.status, 405);
+}
+
+#[test]
+fn con_studio_url_la_raiz_redirige_y_inbox_conserva_la_bandeja() {
+    let mut settings = Settings::hermetic();
+    settings.studio_url = Some("http://127.0.0.1:8766".to_string());
+    let port = start(settings);
+
+    let root = exchange(
+        port,
+        &[b"GET /?robot=demo&db=demo%5Crobot.db HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"],
+    );
+    assert_eq!(root.status, 302);
+    assert_eq!(
+        root.header("Location"),
+        Some("http://127.0.0.1:8766/?robot=demo&db=demo%5Crobot.db")
+    );
+
+    let studio = exchange(
+        port,
+        &[b"GET /studio?robot=demo HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"],
+    );
+    assert_eq!(studio.status, 302);
+    assert_eq!(
+        studio.header("Location"),
+        Some("http://127.0.0.1:8766/?robot=demo")
+    );
+
+    let inbox = exchange(port, &[b"GET /inbox HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"]);
+    assert_eq!(inbox.status, 200);
+    assert!(inbox.body.contains("Bandeja de entrada"));
+
+    let health = exchange(port, &[GET_HEALTH]).json();
+    assert_eq!(health["studio_url"], "http://127.0.0.1:8766");
+}
+
+#[test]
+fn ruta_studio_sin_configurar_devuelve_503() {
+    let port = start(Settings::hermetic());
+    let response = exchange(port, &[b"GET /studio HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"]);
+    assert_eq!(response.status, 503);
 }

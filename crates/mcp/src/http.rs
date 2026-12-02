@@ -262,6 +262,7 @@ struct Response {
     content_type: Option<&'static str>,
     body: Vec<u8>,
     allow: Option<&'static str>,
+    location: Option<String>,
 }
 
 impl Response {
@@ -271,6 +272,7 @@ impl Response {
             content_type: Some("application/json"),
             body: body.into().into_bytes(),
             allow: None,
+            location: None,
         }
     }
 
@@ -280,6 +282,7 @@ impl Response {
             content_type: None,
             body: Vec::new(),
             allow: None,
+            location: None,
         }
     }
 
@@ -289,6 +292,7 @@ impl Response {
             content_type: Some("text/html; charset=utf-8"),
             body: body.into().into_bytes(),
             allow: None,
+            location: None,
         }
     }
 
@@ -298,6 +302,7 @@ impl Response {
             content_type: Some("text/plain; charset=utf-8"),
             body: body.into().into_bytes(),
             allow: None,
+            location: None,
         }
     }
 
@@ -307,6 +312,17 @@ impl Response {
             content_type: Some(content_type),
             body: body.as_bytes().to_vec(),
             allow: None,
+            location: None,
+        }
+    }
+
+    fn redirect(location: String) -> Self {
+        Self {
+            status: 302,
+            content_type: None,
+            body: Vec::new(),
+            allow: None,
+            location: Some(location),
         }
     }
 
@@ -321,6 +337,15 @@ impl Response {
         );
         response.allow = Some(allowed);
         response
+    }
+}
+
+fn studio_redirect_target(base: &str, query: &str) -> String {
+    let clean = base.trim_end_matches('/');
+    if query.is_empty() {
+        format!("{clean}/")
+    } else {
+        format!("{clean}/?{query}")
     }
 }
 
@@ -345,13 +370,34 @@ fn respond(request: &Request, settings: &Settings) -> Response {
             if request.method != "GET" {
                 return Response::method_not_allowed("GET");
             }
-            Response::json(200, health_body())
+            Response::json(200, health_body(settings))
         }
         "/" | "/index.html" => {
             if request.method != "GET" {
                 return Response::method_not_allowed("GET");
             }
+            if let Some(base) = &settings.studio_url {
+                return Response::redirect(studio_redirect_target(base, &request.query));
+            }
             Response::html(200, PAGE)
+        }
+        "/inbox" => {
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            Response::html(200, PAGE)
+        }
+        "/studio" => {
+            if request.method != "GET" {
+                return Response::method_not_allowed("GET");
+            }
+            match &settings.studio_url {
+                Some(base) => Response::redirect(studio_redirect_target(base, &request.query)),
+                None => Response::error(
+                    503,
+                    "visualizador Studio no configurado: define ROCKETDEBUG_STUDIO_URL (p. ej. http://127.0.0.1:8766)",
+                ),
+            }
         }
         "/app.css" => {
             if request.method != "GET" {
@@ -519,13 +565,16 @@ fn pack_for(settings: &Settings, robot: &str, label: Option<&str>) -> Result<Str
         .map_err(|e| crate::tools::describe_failure(&e, &path))
 }
 
-fn health_body() -> String {
-    json!({
+fn health_body(settings: &Settings) -> String {
+    let mut payload = json!({
         "ok": true,
         "name": "rocket_debugger",
         "version": env!("CARGO_PKG_VERSION"),
-    })
-    .to_string()
+    });
+    if let Some(url) = &settings.studio_url {
+        payload["studio_url"] = json!(url);
+    }
+    payload.to_string()
 }
 
 fn write_response(stream: &mut TcpStream, response: &Response) -> io::Result<()> {
@@ -536,6 +585,9 @@ fn write_response(stream: &mut TcpStream, response: &Response) -> io::Result<()>
     );
     if let Some(allowed) = response.allow {
         head.push_str(&format!("Allow: {allowed}\r\n"));
+    }
+    if let Some(location) = &response.location {
+        head.push_str(&format!("Location: {location}\r\n"));
     }
     if let Some(content_type) = response.content_type {
         head.push_str(&format!("Content-Type: {content_type}\r\n"));
@@ -554,11 +606,13 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        302 => "Found",
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
         413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     }
 }
@@ -812,7 +866,7 @@ mod tests {
     #[test]
     fn el_health_lleva_ok_nombre_y_version() {
         let value: serde_json::Value =
-            serde_json::from_str(&health_body()).expect("el cuerpo es JSON");
+            serde_json::from_str(&health_body(&Settings::hermetic())).expect("el cuerpo es JSON");
 
         assert_eq!(value["ok"], true);
         assert_eq!(value["name"], "rocket_debugger");

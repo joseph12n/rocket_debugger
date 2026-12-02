@@ -36,6 +36,14 @@ pub struct Settings {
     pub registry: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub exec: Option<ExecSettings>,
+    pub studio_url: Option<String>,
+}
+
+fn studio_url_from_env() -> Option<String> {
+    std::env::var("ROCKETDEBUG_STUDIO_URL")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
 }
 
 fn workspace_from_env() -> Option<PathBuf> {
@@ -93,6 +101,7 @@ impl Settings {
             registry: None,
             workspace: None,
             exec: None,
+            studio_url: None,
         }
     }
 
@@ -119,6 +128,7 @@ impl Settings {
             registry: registry_from_env(),
             workspace: workspace_from_env(),
             exec,
+            studio_url: studio_url_from_env(),
         }
     }
 
@@ -149,6 +159,7 @@ mod tests {
             registry: None,
             workspace: None,
             exec: None,
+            studio_url: None,
         };
         assert_eq!(
             settings.default_db(),
